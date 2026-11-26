@@ -3,7 +3,7 @@
 Status: COMPLETED (local branch; not pushed, no PR, per authorization).
 Objective: bind-retry for home's mTLS listeners on EADDRNOTAVAIL (plan = Brandon's brief, 2026-11-26).
 Base: main @ 33e1ce7. Branch: bsneed/bind-retry. Source head reviewed by exit gate: 6dd4507.
-Scratch root: /tmp/loops/bind-retry-20261126/ (removed at completion).
+Scratch root: /tmp/loops/bind-retry-20261126/ (3.0 GiB cargo target/ only). NOT removed: the cli sandbox refused the delete (outside write_roots). Brandon to remove it by hand.
 
 ## Acceptance criteria — evidence
 - AC1 EADDRNOTAVAIL retry 250 ms: remote_bind.rs not_here_yet + RETRY_EVERY; tests std_maps_*, addr_not_available_kind_*, the_last_sleep_stops_at_the_deadline.

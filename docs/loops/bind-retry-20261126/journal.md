@@ -7,4 +7,4 @@
 - R1 (a5b76c23): no correctness/safety issues; R1-01 minor, R1-02 nit. Report docs/reviews/bind-retry-r1.md.
 - F1 (6df95d60) fixed both (tests only); coordinator gates green; committed 6dd4507.
 - R1 had no correctness/safety issue -> exit gate. EXIT (e9a35ef5) fresh full review of 33e1ce7..6dd4507: no findings; R1-01/R1-02 verified fixed. Report docs/reviews/bind-retry-exit.md.
-- Completed; scratch removed.
+- Completed. Scratch delete of /tmp/loops/bind-retry-20261126 (3.0 GiB target/) refused by the cli sandbox (delete_outside_roots); left for manual removal.
