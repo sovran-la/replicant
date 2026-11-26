@@ -154,6 +154,33 @@ fn streams_default_to_four_and_are_at_least_one() {
     assert_eq!(f.streams, 1);
 }
 
+/// `listen_wait_secs`: 120 by default, any whole number of seconds, and 0 is
+/// no wait (an address not here yet fails the start at once, as before).
+#[test]
+fn listen_wait_defaults_to_120_s_and_zero_is_no_wait() {
+    let base = "[daemon]\nname=\"h\"\nhome_dir=\"/h\"\n";
+    assert_eq!(parse(base).unwrap().listen_wait, Duration::from_secs(120));
+    assert_eq!(DEFAULT_LISTEN_WAIT_SECS, 120);
+    let wait = |v: &str| parse(&format!("{base}listen_wait_secs={v}\n")).map(|f| f.listen_wait);
+    assert_eq!(wait("30").unwrap(), Duration::from_secs(30));
+    assert_eq!(wait("0").unwrap(), Duration::ZERO);
+    assert_eq!(wait("1").unwrap(), Duration::from_secs(1));
+    // No upper bound: a long wait is the operator's to choose, and the wait
+    // is measured as elapsed time, so no deadline overflows.
+    assert_eq!(
+        wait(&i64::MAX.to_string()).unwrap(),
+        Duration::from_secs(i64::MAX as u64)
+    );
+    for bad in ["-1", "1.5", "\"120\"", "true", "[1]"] {
+        let err = wait(bad).unwrap_err().to_string();
+        assert!(err.contains("listen_wait_secs"), "{bad}: {err}");
+    }
+    let err = parse(&format!("{base}listen_wait=5\n"))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("unknown field"), "{err}");
+}
+
 const PIN_A: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const PIN_B: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 

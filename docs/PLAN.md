@@ -19,6 +19,7 @@ rev 20 2026-11-06 (guardrail 1's working-tree check reads only the files it must
 rev 21 2026-11-14 (guardrail 1 reads the baseline: a plain push or pull onto a target whose state hash still equals its baseline moves dirt both sides agreed on at the last sync, the source's own earlier work, and is not refused. A repo synced with uncommitted work had refused every later sync of it (thistledown's `mikrotik` `Cargo.lock`). Resume, removal and a confirmed deletion keep the guard whole. Release 0.4.11).
 rev 22 2026-11-14 (repo conflicts are answered at the terminal: during an interactive `sync` each conflict that may take an answer (both changed since baseline, or no baseline and both populated, both sides present, no marker or rolled-back push over it) is asked about by itself, take home's copy, take this machine's, or skip. A taken copy is planned again, shown with what it overwrites, and confirmed with the plan; guardrail 1 steps aside for it. What it replaces is kept: on home by the push's backup, on the leaf by a backup of its own under `backup/resolved/<when>/<rel>`, named in the marker so a resume keeps writing into it, swept after 14 days at the next sync. A skipped conflict is left as it is and the rest of the plan goes; the run ends listing it, exit 2. Without a terminal, or with `--yes`, a conflict still blocks the whole sync. Merge is not built. Release 0.4.12).
 rev 23 2026-11-24 (installers: `scripts/install-linux.sh` builds, installs and runs the daemon as a systemd user service; `scripts/install-macos.sh` installs unsigned when the keychain has no signing identity and writes the launchd job on a Mac that has none. Both leave an existing unit or plist as it is. Tested by `scripts/tests/run.sh` against stand-ins. Release 0.4.13).
+rev 24 2026-11-26 (home waits for its `listen` addresses at boot: a bind that fails because no interface holds the address yet (`EADDRNOTAVAIL`) is retried every 250 ms, one wait for the whole list, up to `[daemon] listen_wait_secs` (default 120; 0 is no wait), then fails naming what never appeared. Every address must still bind; every other error fails at once, as before. Release 0.4.14).
 Captures the design discussion; nothing here is final. Rev 4 added the daemon control plane, FIFO queue + leases,
 quarantine/rollback, journal, dogfood via --as. v0.1's working record is `docs/v0.1-notes.md`,
 `docs/v0.1-review.md` and `docs/v0.1-fixes.md`; where they disagree, the review and fixes win.*
@@ -449,6 +450,23 @@ names it by mDNS. Home's own `listen` entry is the literal address, and
 since every listener must bind, a lease change means home refuses to start
 on any interface until fleet.toml is edited; thistledown wants a DHCP
 reservation, and if that is not enough `listen` can learn an interface name.
+
+An address that is not on this machine *yet* is another matter (rev 24): at
+boot the daemon can start before DHCP or Tailscale has handed out its
+addresses, and the bind fails with `EADDRNOTAVAIL` (thistledown's
+`192.168.88.199:7750`, four restarts 3 s apart before one bound). Home
+retries that one error every 250 ms for up to `[daemon] listen_wait_secs`
+(default 120), one wait for the whole list, from the first attempt, and
+every address must still bind. It says once per address that it is
+waiting, and once more when that address binds; an address still missing
+at the end fails the start, naming each one missing and how long it waited,
+so a lease that really moved is reported within the wait, never hung on.
+`listen_wait_secs = 0` is no wait: a missing address fails at once, as
+before 0.4.14. Every entry is resolved and checked first, and every other
+error (in use, permission, unresolvable, the unspecified address, a name
+with several addresses) fails at once, as it always did. The wait holds
+the daemon lock, so a second daemon is still refused, and the CLI's socket
+is bound only after it, so the CLI reads home as not running until then.
 
 The macOS binary is codesigned at install (`Apple Development` identity,
 identifier `la.sovran.replicant`): macOS Local Network privacy and Little

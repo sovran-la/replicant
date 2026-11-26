@@ -10,7 +10,7 @@ use crate::{Error, Result};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use serde::{Serialize, de::DeserializeOwned};
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -117,30 +117,45 @@ pub struct MtlsListener {
 impl MtlsListener {
     /// Bind `address`, which must name one specific interface: a listener that
     /// answers on every interface is a reach nobody chose.
+    /// Fails at once on any error, an address not here yet included.
     pub fn bind(address: &str, identity: &Identity) -> Result<Self> {
+        let one = crate::config::Addresses::one(address);
+        Ok(Self::bind_all(&one, identity, Duration::ZERO)?.remove(0))
+    }
+
+    /// Bind every address or none, waiting up to `wait` in all for any that
+    /// is not on this machine yet ([`bind::bind_all`]). Every address is
+    /// resolved and checked first, so a bad entry fails before any wait.
+    /// The daemon calls this holding its lock, before the CLI's socket is
+    /// bound: a second daemon is refused while this one waits, and the CLI
+    /// reads it as not running yet.
+    pub fn bind_all(
+        addresses: &crate::config::Addresses,
+        identity: &Identity,
+        wait: Duration,
+    ) -> Result<Vec<Self>> {
         let config = identity.server_config()?;
-        let resolved: Vec<SocketAddr> = address
-            .to_socket_addrs()
-            .map_err(|e| Error::Config(format!("[daemon] listen = {address:?}: {e}")))?
-            .collect();
-        let addr = match resolved.as_slice() {
-            [one] if one.ip().is_unspecified() => {
-                return Err(Error::Config(format!(
-                    "[daemon] listen = {address:?} would answer on every interface; name this \
-                     machine's tailnet address instead"
-                )));
-            }
-            [one] => *one,
-            _ => {
-                return Err(Error::Config(format!(
-                    "[daemon] listen = {address:?} must resolve to exactly one address"
-                )));
-            }
-        };
-        let tcp = TcpListener::bind(addr)
-            .map_err(|e| Error::Config(format!("could not bind {address}: {e}")))?;
-        let addr = tcp.local_addr()?;
-        Ok(Self { tcp, addr, config })
+        let targets = addresses
+            .iter()
+            .map(|a| Ok((a.to_string(), bind::resolve(a)?)))
+            .collect::<Result<Vec<_>>>()?;
+        let mut log = |m: &str| eprintln!("replicant: {m}");
+        bind::bind_all(
+            &targets,
+            &bind::Pace::real(wait),
+            TcpListener::bind,
+            &mut log,
+        )?
+        .into_iter()
+        .map(|tcp| {
+            let addr = tcp.local_addr()?;
+            Ok(Self {
+                tcp,
+                addr,
+                config: config.clone(),
+            })
+        })
+        .collect()
     }
 
     pub fn local_addr(&self) -> SocketAddr {
@@ -188,6 +203,9 @@ impl MtlsListener {
     }
 }
 
+#[path = "remote_bind.rs"]
+pub(crate) mod bind;
+
 #[path = "remote_dial.rs"]
 mod dial;
 pub use dial::{Dialer, Preferred};
@@ -195,3 +213,7 @@ pub use dial::{Dialer, Preferred};
 #[cfg(test)]
 #[path = "remote_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "remote_bind_real_tests.rs"]
+mod bind_real_tests;

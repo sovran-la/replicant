@@ -134,6 +134,38 @@ fn home_with_one_unbindable_listen_address_does_not_start() {
     stop_within(home, std::time::Duration::from_secs(10));
 }
 
+/// `[daemon] listen_wait_secs` reaches the bind: at 0 an address on no
+/// interface (TEST-NET-1) fails the start at once with the bind's own error,
+/// and the lock is let go. The wait itself is `tests/real_binary.rs`'s.
+#[test]
+fn listen_wait_secs_zero_fails_an_absent_address_at_once() {
+    let bed = Bed::new("");
+    testutil::hand_edit(
+        &bed.home_dirs.fleet(),
+        "listen = \"127.0.0.1:0\"",
+        "listen = [\"127.0.0.1:0\", \"192.0.2.1:0\"]\nlisten_wait_secs = 0",
+    );
+    let t = std::time::Instant::now();
+    let err = start_retrying(&bed.home_dirs).err().unwrap().to_string();
+    assert!(
+        t.elapsed() < std::time::Duration::from_secs(10),
+        "{:?}",
+        t.elapsed()
+    );
+    assert!(
+        err.starts_with("config: could not bind 192.0.2.1:0: "),
+        "{err}"
+    );
+    assert!(!err.contains("waiting"), "{err}");
+    testutil::hand_edit(
+        &bed.home_dirs.fleet(),
+        "listen = [\"127.0.0.1:0\", \"192.0.2.1:0\"]",
+        "listen = \"127.0.0.1:0\"",
+    );
+    let home = start_retrying(&bed.home_dirs).unwrap();
+    stop_within(home, std::time::Duration::from_secs(10));
+}
+
 /// `subscribe --address` (repeated) writes the list as given, trimmed and
 /// deduplicated, and tells the CLI where home is reached now; without it
 /// the saved list stays; one `--address` that shrinks the list says so; a

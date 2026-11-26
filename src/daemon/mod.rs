@@ -132,10 +132,8 @@ impl Daemon {
                 let identity = tls::Identity::load(&dirs.server_identity())?;
                 // Every address binds or none does: a home answering on half
                 // its interfaces is a config mistake, not a degraded start.
-                let mut listeners = Vec::with_capacity(listen.len());
-                for address in listen.iter() {
-                    listeners.push(Arc::new(remote::MtlsListener::bind(address, &identity)?));
-                }
+                let bound = remote::MtlsListener::bind_all(&listen, &identity, f.listen_wait)?;
+                let listeners: Vec<_> = bound.into_iter().map(Arc::new).collect();
                 for l in &listeners {
                     threads.push(listen::spawn_tcp(l.clone(), h.clone(), stop.clone()));
                 }

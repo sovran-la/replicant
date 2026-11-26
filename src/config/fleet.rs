@@ -6,6 +6,7 @@
 
 use crate::paths;
 use crate::{Error, Result};
+use check::{absolute, check_fingerprint, check_rels};
 use raw::RawFleet;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -24,6 +25,9 @@ pub const DEFAULT_BACKUP_DAYS: u64 = 14;
 /// Data connections per unit home accepts (`[daemon] streams`); a leaf's
 /// `[home] streams` can only lower it.
 pub const DEFAULT_STREAMS: u32 = 4;
+/// How long home waits at start for a `listen` address that is not on this
+/// machine yet (`[daemon] listen_wait_secs`); 0 is no wait.
+pub const DEFAULT_LISTEN_WAIT_SECS: u64 = 120;
 
 /// A directory home serves, with its excludes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +82,8 @@ pub struct Fleet {
     /// Each address the mTLS listener binds (`[daemon] listen`): one per
     /// interface leaves reach this machine on. Never the unspecified address.
     pub listen: Option<super::Addresses>,
+    /// One wait, at start, for every `listen` address to be on this machine.
+    pub listen_wait: Duration,
     /// Home's own home dir. `[daemon] home_dir`, else `$HOME`.
     pub home_dir: PathBuf,
     pub stale_after: Duration,
@@ -218,6 +224,11 @@ impl Fleet {
         Ok(Self {
             name,
             listen: raw.daemon.listen,
+            listen_wait: Duration::from_secs(
+                raw.daemon
+                    .listen_wait_secs
+                    .unwrap_or(DEFAULT_LISTEN_WAIT_SECS),
+            ),
             home_dir,
             stale_after: Duration::from_secs(
                 raw.daemon
@@ -272,41 +283,11 @@ impl Fleet {
     }
 }
 
-fn absolute(raw: &str) -> std::result::Result<PathBuf, String> {
-    let p = PathBuf::from(raw.trim_end_matches('/'));
-    if !p.is_absolute() || paths::has_dotdot(raw) {
-        return Err(format!("{raw:?} must be an absolute path with no `..`"));
-    }
-    Ok(p)
-}
-
-/// `sha256:` and 64 lowercase hex digits, as `approve` writes it.
-fn check_fingerprint(raw: &str) -> std::result::Result<(), String> {
-    let hex = raw.strip_prefix("sha256:").unwrap_or("");
-    let ok = hex.len() == 64
-        && hex
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-    if ok {
-        Ok(())
-    } else {
-        Err(format!(
-            "{raw:?} is not a fingerprint; `approve` writes \"sha256:<64 lowercase hex>\""
-        ))
-    }
-}
-
-fn check_rels(list: &[String]) -> std::result::Result<Vec<String>, String> {
-    list.iter()
-        .map(|p| {
-            paths::check_rel(p).map_err(|why| format!("{p:?} {why}"))?;
-            Ok(p.clone())
-        })
-        .collect()
-}
-
 #[path = "fleet_raw.rs"]
 mod raw;
+
+#[path = "fleet_check.rs"]
+mod check;
 
 #[cfg(test)]
 #[path = "fleet_tests.rs"]

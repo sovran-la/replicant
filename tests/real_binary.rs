@@ -63,6 +63,65 @@ fn free_port() -> u16 {
         .port()
 }
 
+/// A home whose `listen` address is on no interface (TEST-NET-1, as at boot
+/// before the network is up) says once that it is waiting, then exits
+/// non-zero at `listen_wait_secs`, naming the address: never a hang.
+#[test]
+fn home_waits_for_an_absent_listen_address_then_exits_naming_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home_hd = tmp.path().join("home-hd");
+    std::fs::create_dir_all(home_hd.join("work")).unwrap();
+    let dirs = Dirs::at(tmp.path().join("home-cfg"));
+    std::fs::create_dir_all(&dirs.root).unwrap();
+    std::fs::write(
+        dirs.fleet(),
+        format!(
+            "[daemon]\nname = \"home\"\nhome_dir = \"{hd}\"\n\
+             listen = \"192.0.2.1:7750\"\nlisten_wait_secs = 1\n\n\
+             [roots.work]\npath = \"{hd}/work\"\n",
+            hd = home_hd.display()
+        ),
+    )
+    .unwrap();
+    certs::ensure(&certs::Paths::of(&dirs)).unwrap();
+
+    let t = Instant::now();
+    let mut home = Running(
+        replicant(&dirs)
+            .arg("daemon")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let status = loop {
+        if let Some(s) = home.0.try_wait().unwrap() {
+            break s;
+        }
+        assert!(t.elapsed() < Duration::from_secs(20), "home did not exit");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let took = t.elapsed();
+    let mut err = String::new();
+    std::io::Read::read_to_string(&mut home.0.stderr.take().unwrap(), &mut err).unwrap();
+    assert!(!status.success(), "{err}");
+    assert!(
+        took >= Duration::from_secs(1),
+        "gave up early: {took:?}\n{err}"
+    );
+    let waiting = "replicant: 192.0.2.1:7750 is not on this machine yet; waiting up to 1 s for it";
+    assert_eq!(err.matches(waiting).count(), 1, "{err}");
+    assert!(
+        err.contains(
+            "replicant: config: could not bind 192.0.2.1:7750: not on this machine after \
+             waiting 1 s"
+        ),
+        "{err}"
+    );
+    assert!(!dirs.socket().exists(), "the CLI's socket was never bound");
+}
+
 #[test]
 fn a_failed_push_interrupts_the_sync_and_the_leaf_daemon_lives_on() {
     let tmp = tempfile::tempdir().unwrap();
