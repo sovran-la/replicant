@@ -67,3 +67,42 @@ fn a_zero_wait_fails_at_once_as_before() {
     assert_eq!(run.elapsed(), Duration::ZERO);
     assert!(run.logs().is_empty());
 }
+
+/// An address already waiting that then fails some other way fails at once,
+/// with the old message: only `EADDRNOTAVAIL` is waited for, on every try,
+/// not just the first. What did bind is released with the error.
+#[test]
+fn a_hard_error_mid_wait_fails_at_once_with_the_old_message() {
+    let run = Run::new();
+    let dropped = Rc::new(Cell::new(0));
+    let mut b_tries = 0;
+    let err = run
+        .bind(&[A, B], Duration::from_secs(120), |_, addr| {
+            if addr.to_string() == A {
+                return Ok(Held(dropped.clone()));
+            }
+            b_tries += 1;
+            if b_tries <= 2 {
+                Err(not_here())
+            } else {
+                Err(io::Error::from_raw_os_error(libc::EADDRINUSE))
+            }
+        })
+        .err()
+        .unwrap()
+        .to_string();
+    let want = format!(
+        "config: could not bind {B}: {}",
+        io::Error::from_raw_os_error(libc::EADDRINUSE)
+    );
+    assert_eq!(err, want);
+    assert_eq!(b_tries, 3);
+    assert_eq!(run.elapsed(), RETRY_EVERY * 2, "no waiting past the error");
+    assert_eq!(dropped.get(), 1, "what did bind is released with the error");
+    assert_eq!(
+        run.logs(),
+        vec![format!(
+            "{B} is not on this machine yet; waiting up to 120 s for it"
+        )]
+    );
+}

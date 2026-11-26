@@ -74,7 +74,10 @@ fn one_ready_and_one_absent_fail_once_naming_only_the_absent_one() {
     );
     assert!(!err.contains(&ready), "{err}");
     assert!(took >= wait, "{took:?}");
-    // Two absent addresses, one deadline: well under two.
+    // A guard against a hang, not a check of one deadline: 5 s cannot tell
+    // one 0.5 s wait from two. One deadline is checked by the message above
+    // (both absent addresses named in one error), and exactly by the seam
+    // test `every_address_that_never_appears_is_named_and_logged_once`.
     assert!(took < Duration::from_secs(5), "{took:?}");
     let again = TcpListener::bind(&ready);
     assert!(again.is_ok(), "the ready address was left bound: {again:?}");
