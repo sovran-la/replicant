@@ -20,6 +20,7 @@ rev 21 2026-11-14 (guardrail 1 reads the baseline: a plain push or pull onto a t
 rev 22 2026-11-14 (repo conflicts are answered at the terminal: during an interactive `sync` each conflict that may take an answer (both changed since baseline, or no baseline and both populated, both sides present, no marker or rolled-back push over it) is asked about by itself, take home's copy, take this machine's, or skip. A taken copy is planned again, shown with what it overwrites, and confirmed with the plan; guardrail 1 steps aside for it. What it replaces is kept: on home by the push's backup, on the leaf by a backup of its own under `backup/resolved/<when>/<rel>`, named in the marker so a resume keeps writing into it, swept after 14 days at the next sync. A skipped conflict is left as it is and the rest of the plan goes; the run ends listing it, exit 2. Without a terminal, or with `--yes`, a conflict still blocks the whole sync. Merge is not built. Release 0.4.12).
 rev 23 2026-11-24 (installers: `scripts/install-linux.sh` builds, installs and runs the daemon as a systemd user service; `scripts/install-macos.sh` installs unsigned when the keychain has no signing identity and writes the launchd job on a Mac that has none. Both leave an existing unit or plist as it is. Tested by `scripts/tests/run.sh` against stand-ins. Release 0.4.13).
 rev 24 2026-11-26 (home waits for its `listen` addresses at boot: a bind that fails because no interface holds the address yet (`EADDRNOTAVAIL`) is retried every 250 ms, one wait for the whole list, up to `[daemon] listen_wait_secs` (default 120; 0 is no wait), then fails naming what never appeared. Every address must still bind; every other error fails at once, as before. Release 0.4.14).
+rev 25 2026-12-03 (designed ahead of the build on `bsneed/loose-per-file`: a loose unit both sides changed is decided per file, not as one conflict ("Loose units per file"). Its baseline keeps both sides' manifests in a sidecar keyed to it, and each path is decided against its own side's entry: changed on one side goes over, changed alike is nothing, modified against deleted keeps the modified copy, and only added or changed differently on both is a file conflict, asked one file at a time at a terminal and blocking with `--yes` or without one. One unit can now push and pull in one sync: the push half first, under home's marker and push backup, then the pull half, under a leaf marker that says per file (record version 2, which 0.4.14 refuses rather than resume whole); an interrupted one is decided per file again, where what already moved reads as changed alike. A baseline without a manifest decides whole once. Nothing new crosses to home, so a 0.4.15 leaf syncs with a 0.4.14 home and the other way round. Release 0.4.15).
 Captures the design discussion; nothing here is final. Rev 4 added the daemon control plane, FIFO queue + leases,
 quarantine/rollback, journal, dogfood via --as. v0.1's working record is `docs/v0.1-notes.md`,
 `docs/v0.1-review.md` and `docs/v0.1-fixes.md`; where they disagree, the review and fixes win.*
@@ -204,7 +205,9 @@ home same,    leaf changed                → push   (make home match leaf)
 unit vanished on one side since baseline  → "deleted on X"; never a plain pull/push,
                                             explicit confirmation required
 both changed, to the same state           → nothing to do
-both changed, differently                 → conflict resolution, see below
+both changed, differently                 → conflict resolution, see below; a loose
+                                            unit whose baseline has its manifests:
+                                            per file (rev 25)
 own marker for exactly this unit          → resume that direction: only on an exact-unit own
   (a dead pull here, a dead push on home)   marker (one above or below it is ignored, and the
                                             unit is decided by the rest of the table); a
@@ -255,7 +258,8 @@ Deleting unpushed leaf work in a loose unit is exactly what guardrail 1
 cannot see, and a whole-unit delete because a cap was narrowed or a root
 mistyped is the F4 failure again. Removing a loose unit excludes the repos
 inside it, so it never takes a repo with it. A baseline holds hashes, not
-manifests: the rows know *that* the leaf changed, not how many files did.
+manifests: the rows know *that* the leaf changed, not how many files did
+(a loose unit's sidecar, rev 25, is read only to decide one per file).
 v0.1 has the identical, same-state, quarantine and these unserved rows; the
 vanished row is new in v0.2-prep.
 
@@ -270,8 +274,9 @@ push → thistledown: 3 repos, 41 files changed, 0 deleted
 The table is decided per **unit**: one per repo found under a subscription
 on *either* side (the union, so a repo only home has is still a unit), plus
 one *loose* unit per subscription holding every non-repo entry under it. A
-subscription that is itself a repo has no loose unit. Finer loose
-granularity can come with v0.3's per-file conflicts.
+subscription that is itself a repo has no loose unit. The hash decides
+whole; a loose unit both sides changed is then decided per file (rev 25,
+"Loose units per file").
 
 - **Repo:** `.git/HEAD`, every ref (`for-each-ref`, including
   `refs/stash`), and the dirty tree: each porcelain v2 entry (staged content
@@ -553,7 +558,8 @@ and the decision is manual.
     Skip
   ```
 
-  Built in rev 22 without Merge, for any unit (a loose one too, whole):
+  Built in rev 22 without Merge, for any unit (a loose one whole only
+  while its baseline has no manifests, rev 25):
   `1) use <home>'s copy`, `2) use <leaf>'s copy`, `s) skip`, asked only at
   a terminal, never with `--yes`. Only the direction table's own conflicts
   take an answer, with both sides present; an interrupted sync, a
@@ -586,6 +592,200 @@ and the decision is manual.
   `d` opens a diff for text files. Newest is the highlighted default;
   `--prefer newest` auto-resolves non-git conflicts without prompting.
   Git repos never auto-resolve.
+
+  Rev 25 (designed, being built): a loose unit both sides changed is
+  decided per file against its baseline, and only a file both sides added
+  or changed differently is a conflict, asked one file at a time with no
+  default, the way rev 22 asks about a unit (above). Not built: grouping
+  by directory, "apply to all in this dir", `d`, a newest default,
+  `--prefer newest`, rename or move detection, a filesystem watcher. The
+  snapshot diff is the source of truth.
+
+### Loose units per file (rev 25)
+
+The hash stays the fast path: a side whose hash equals its baseline's is
+unchanged, and every row of the table but one is as before. Only "both
+changed, differently" for a directory loose unit goes per file, and only
+when its baseline carries its manifests; a single-file subscription has
+nothing to split. Deciding needs home's manifest, which takes a queue
+entry, so `status` shows such a unit as `per file` and `sync --dry-run`
+decides each path.
+
+**The baseline's manifests.** Beside a loose unit's baseline the leaf keeps
+both sides' manifests as the transfer walks them (path, kind, size, mtime to
+the nanosecond, mode, link target), in
+`state/baseline-files/<hash of the unit>/<hash of the baseline>.json`: the
+entries both sides agree on once, then each side's own where they differ or
+only it has the path. The `Baseline` record does not change: it is read
+whole on every plan and copied to home by `Agree`. The sidecar carries its
+own version, its unit, and the `at` and both states of the baseline it
+belongs to, and counts only if they are that baseline's. Missing,
+unreadable, of another version or another baseline's (a crash between the
+two writes, an older replicant wrote the baseline): the unit is decided
+whole, as before, and the plan says why. That happens once: whatever
+baseline the sync writes carries its sidecar. The sidecar is written first,
+under a name no older baseline uses, then the baseline, then the unit's
+older sidecars go; a baseline dropped takes its sidecar. Nothing is
+backfilled: manifests are recorded only when a sync agrees on them.
+
+**The table, per path.** B is a path's baseline entry on one side, H and L
+home's and this leaf's now, all read through the unit's excludes as its
+transfer builds them: a path either walk leaves out (a repo inside the unit
+above all) is not decided, moved or deleted. *Changed* compares a side only
+with its own baseline entry, the whole entry, so a filesystem that rounds
+mtimes, or a link mode one OS does not keep, never reads as a change (why a
+baseline keeps each side's hash). *Same* across the sides is what the
+transfer compares: the kind, then a file's size, mtime and mode, a link's
+target, a directory's mode. Content is never read. A file that went over is
+the same on both sides by construction, since a transfer carries mtime and
+mode; two machines making the same edit on their own differ in mtime, and
+that is a file conflict, never a silent pick.
+
+```
+home same,    leaf same       → nothing
+home changed, leaf same       → home's goes over (written or deleted here)
+home same,    leaf changed    → this leaf's goes over (written or deleted on home)
+both changed, both gone       → nothing
+both changed, the same now    → nothing
+both changed, one gone        → the modified copy is kept: it goes to the side that deleted it
+both changed, differently     → file conflict (both added, or both changed)
+```
+
+Directories, links and modes are entries like files: an empty directory is
+created and deleted as a file is, a mode-only change goes over (resent
+whole, as a transfer does), a link is compared by its target and never
+followed. Two tree rules keep it whole. A directory is deleted on a side
+only if nothing under it stays there, and one that a path going there needs
+is made where it is missing: the leaf deletes `d/` while home adds `d/new`,
+and `d/new` is kept on both, `d/` with it. A path that changed kind on one
+side (a directory become a file, or the reverse) while anything under it
+changed on the other is one file conflict at that path, and its answer
+takes the whole subtree.
+
+The unit's decision is `per file` (`resume per file` for an interrupted
+one). It moves in two halves, the **push half** onto home and the **pull
+half** onto this leaf, either possibly empty. Each is the existing change
+list between its target as it is and its target as the table says it
+should end (the target's manifest with what goes over taken from the other
+side), so the order, parents, kind changes, read-only directories and
+deletions come from `native::diff` unchanged. An answered conflict goes in
+the half of the copy taken, a skipped one in neither. The guardrails hold
+per half: 2 by construction (the push half carries nothing home changed
+since the baseline but what the person chose); 4 holds the pull half as it
+holds a pull; 5 bounds both; 1 has nothing to hold in a loose unit, whose
+repos are units of their own that neither half lists; 6 holds a resumed
+unit's pull half (below).
+
+**Shown and confirmed.** Each half is shown as a unit's diff is, named for
+the side it lands on (`→ thistledown: 0 changed, 5 deleted`, `← here:
+1 changed, 0 deleted`), before any question; the summary counts each half
+on its direction's line. A path the modified-against-deleted row brings back
+is noted, since someone deleted it. The digest (rev 11) takes the decision,
+which names each file conflict and its answer but neither side's size or
+time, and the paths each half would delete, per side: one more or fewer on
+either side, and nothing is written. The unit applies (rev 19) when a half
+moves something, the baseline would record paths that settled since, or a
+marker is to be cleared; one holding only skipped conflicts is settled.
+
+**File conflicts** are asked after the plan, one question per file, in plan
+order beside any whole-unit conflicts:
+
+```
+File conflict: work/personal/slab-adb.sh (both changed since baseline)
+  thistledown  1.2 kB  2026-12-03T09:12:40Z
+  birchbook    1.4 kB  2026-12-03T10:40:02Z
+  1) use thistledown's copy  (pull: birchbook's is kept in a backup here)
+  2) use birchbook's copy  (push: thistledown's is kept in its push backup)
+  s) skip: leave it as it is, and sync the rest
+Which? [1/2/s]
+```
+
+A directory shows as `directory`, a link as `link → <target>`. The answers
+ride `DryRun` and `SyncOpts` as rev 22's do, naming the file; the plan is
+made again and its halves shown with what they overwrite, then the
+deletions and "Apply this plan?" are asked. Skip leaves that file as it is
+on both sides while the rest of the unit and the plan go, and the run ends
+listing `<unit>/<path>` in red, exit 2. Without a terminal, or with
+`--yes`, an open file conflict blocks the whole sync, as a conflict does.
+
+**Apply**, for one unit:
+
+1. Both halves are diffed again and held to the plan as any unit is (the
+   same change lists, no listed path moved since); otherwise nothing of
+   the unit is written.
+2. This leaf's marker comes first: `per_file`, record version 2, naming the
+   backup run when the person took home's copy of any file. Then home's
+   marker and push run (`BeginPush`), always, even with nothing to push:
+   home's side is fenced from every other leaf until the unit finishes or is
+   resumed, which is what lets a resume decide per file again.
+3. The push half: home's receiver keeps what it replaces or deletes in the
+   push's backup, as for any push.
+4. The pull half: held to the target the plan saw, as a pull is. A path the
+   person took home's copy of is renamed into
+   `backup/resolved/<when>/<unit>/` first; a path the table pulled on its
+   own is not, as a plain pull's is not: the leaf had not changed it since
+   the baseline.
+5. Both sides are hashed again (home's `Rehash`), then both manifests read
+   again and decided against the old baseline once more: every path a half
+   wrote must now be what it sent, or the unit fails as an unfinished
+   transfer does, both markers kept.
+6. Home's copy of the baseline (`Agree`), the sidecar, this leaf's
+   baseline; then `Settle` (home records the push run, clears its marker
+   and journals both halves); then this leaf's marker.
+
+Push first: home is the backup, so what reaches it is kept whatever happens
+next, and the leaf's writes, which keep nothing the person did not choose,
+come after. A half that fails stops the unit there and the sync with it,
+both markers kept; `Interrupted` journals the half that failed.
+
+The new baseline records, per path and side: where the sides ended the
+same, each side's entry now; where a half sent the path, the entry it was
+sent as, on both sides (a source changed after it was sent then reads as
+changed, and goes over next time); anywhere else the old baseline's
+entries, so the path reads as changed again: a skipped conflict, a path
+that moved while the sync ran. Its hashes are the ones step 5 took, unless
+a path was left that way; then both are `unresolved`, which no side's hash
+can equal, so the next sync decides per file and asks again (Skip is not
+neutral) instead of taking the fast path past it. Every loose baseline is
+written this way, a whole transfer's and an adoption's too; an adoption
+whose two manifests do not agree path by path records no sidecar.
+
+**Resume.** An interrupted per-file unit is decided per file again against
+the same baseline, never rerun whole in one direction: this host's marker
+on it, here or on home, makes it `resume per file` ahead of the table,
+unless a side is now empty (a conflict, as for any resume whose source
+vanished). What already moved is the same on both sides, so it is
+"both changed, the same now": not a conflict, and it goes nowhere. What had
+not moved is planned again; a file conflict not yet carried out is asked
+again, since nothing of it was written. Guardrail 6 holds the pull half:
+a leaf path it would replace or delete that changed after the marker's
+start refuses until `--confirm-delete <unit>`. A file the resume takes
+home's copy of goes into the backup run its marker names. Home's marker
+fenced the unit meanwhile, so home's side changed only by an agent on home
+(a file it changed again is asked about). A per-file marker whose unit lost
+its sidecar is a whole-unit conflict the person may answer (rev 22), whose
+take is kept in a backup on the side it overwrites; it is never resumed
+whole.
+
+**Everything else is whole.** A unit home no longer serves is decided by
+the unserved rows as before (`Remove`, orphaned, a marker over it), and
+`Remove` still excludes the repos inside it (F5) and drops the sidecar with
+the baseline. A rolled-back push holds a per-file unit as a conflict, as
+any decision that may write the leaf, until `--accept-rollback`. "Deleted
+on X", one side changed, no baseline: as the table says.
+
+**Versions.** Baselines live on the leaf and the decision is the leaf's.
+Home serves `Manifest` (wire 5), takes push and pull lists of any length
+(data protocol 1), and the `Baseline` that `Agree` carries is unchanged, so
+`WIRE_VERSION` and `DATA_VERSION` stay: a 0.4.15 leaf syncs with a 0.4.14
+home and the other way round, and the release is a compatible feature,
+0.4.15. A 0.4.14 home cannot read a `Report` naming the new decision: the
+leaf says home did not journal it and the fleet view misses that report,
+as with 0.4.12's `resolved`. The CLI and its daemon speak local wire 8
+(plans, answers): one machine, one install, restart the daemon. A leaf
+downgraded to 0.4.14 reads the hashes (an `unresolved` one is a whole
+conflict to it), ignores the sidecars, and refuses a per-file marker by its
+record version rather than resume it whole.
 
 ### Collect, then apply
 
@@ -623,7 +823,9 @@ quietly become "ignore forever."
 As built (rev 22): a skipped conflict needs nothing flagged, since it is
 still a conflict by the table and the next `sync` asks again. It no longer
 stops the rest of the plan; the run ends with "N conflicts left
-unresolved" and the paths in red, exit 2.
+unresolved" and the paths in red, exit 2. A skipped file conflict (rev 25)
+does need its flag, since the rest of its unit moves: the baseline keeps
+its old entries and the `unresolved` hashes ("Loose units per file").
 
 ## Guardrails
 
@@ -671,7 +873,8 @@ Before any destructive apply, in order:
    leaf file or link its dry run would replace or delete whose mtime is
    after the marker's start → refuse, naming each path, until
    `--confirm-delete <unit>`. Covers a repo's working tree and `.git`,
-   which guardrail 1 cannot see once the work is committed.
+   which guardrail 1 cannot see once the work is committed, and a resumed
+   per-file unit's pull half, path by path (rev 25).
 
 `--dry-run` runs them all and prints each unit's itemized diff.
 
@@ -739,6 +942,10 @@ objects and worktree, but the *set* is incomplete. So:
   inside it, nor a repo's about its loose unit (rev 9, review A1): those
   are decided by the table, or one exit-24 would pull home's copy over
   every leaf-only repo under a root.
+- A loose unit decided **per file** (rev 25) moves both ways, so it has
+  both markers, this leaf's first (`per_file`) and home's, and its resume
+  decides it per file again rather than rerunning either direction whole
+  ("Loose units per file").
 - A marker on **home** (dead push) **quarantines that path**: pulls of it by
   any other leaf are refused with the reason, while syncs of other paths
   proceed. The queue keeps flowing; only the damaged path is fenced.
