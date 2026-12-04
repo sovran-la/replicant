@@ -69,6 +69,18 @@ fn a_pushed_file_not_as_sent_stops_the_unit() {
     }
     assert_eq!(leaf_markers(&bed).len(), 1);
     assert_eq!(home_markers(&bed).len(), 1);
+    // Review R2-01: home is told what the push half wrote, so rollback
+    // knows, as on every stop after the halves.
+    let pushes = home.pushes().unwrap();
+    assert_eq!(pushes.len(), 1, "{pushes:#?}");
+    assert!(pushes[0].runs[0].reported, "{pushes:#?}");
+    assert_eq!(pushes[0].runs[0].changes, lines(&["~ pushed.txt"]));
+    let log = home.log(&Default::default()).unwrap();
+    assert!(
+        log.iter()
+            .any(|l| l.path == "work" && l.detail.starts_with("push interrupted")),
+        "{log:#?}"
+    );
     let p = plan_of(&bed, &home, true);
     let w = work(&p);
     assert!(

@@ -18,7 +18,7 @@ use std::path::PathBuf;
 /// 5: the answer is a stream of [`LocalFrame`]s (a sync's progress).
 /// 6: a unit's live counters (`ProgressEvent::UnitProgress`).
 /// 7: `Subscribe.address` is a list (`--address` repeats).
-/// 8: per-file decisions, answers and skips (rev 25).
+/// 8: per-file decisions, answers, skips and same-bytes pairs (rev 25).
 pub const LOCAL_WIRE_VERSION: u32 = 8;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -51,6 +51,14 @@ pub enum LocalRequest {
         /// The person's answers to conflicts so far, likewise.
         #[serde(default)]
         resolve: Vec<crate::decide::Resolution>,
+        /// The file conflicts the person skipped so far, likewise: never
+        /// compared by content (review R3-01).
+        #[serde(default)]
+        skip_files: Vec<crate::plan::apply::FileRef>,
+        /// What the first dry run found the same bytes, held rather than
+        /// compared again ([`SyncOpts::same`]); `None` for the first.
+        #[serde(default)]
+        same: Option<Vec<crate::plan::apply::SameRef>>,
     },
     /// `sync` without `--dry-run`: plan, and apply what may be applied.
     Sync {

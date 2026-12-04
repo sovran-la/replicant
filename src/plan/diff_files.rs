@@ -85,7 +85,7 @@ pub(crate) fn answers(ops: &Ops<'_>, rel: &str) -> Vec<(String, Take)> {
 /// Read both sides of `x`'s unit (a push: leaf source, home target) and
 /// decide every path against `base`. Would-be conflicts between files of
 /// one size and mode are compared by content, or, with `carried`, held to
-/// what the plan compared ([`super::diff_same`]).
+/// what an earlier plan of this sync compared ([`super::diff_same`]).
 pub(crate) fn decide(
     ops: &Ops<'_>,
     x: &Xfer,
@@ -174,7 +174,8 @@ pub(super) fn run(
             continue;
         };
         let base = base_of(ops.ctx.state_dir, baselines.iter().find(|b| b.rel == p.rel))?;
-        let d = decide(ops, &x, base, &answers(ops, &p.rel), None)?;
+        let carried = diff_same::confirmed(ops, &p.rel);
+        let d = decide(ops, &x, base, &answers(ops, &p.rel), carried.as_deref())?;
         let settled =
             record(&d.base, &d.home, &d.leaf, None, d.open(), &d.out.same).sides != d.base;
         let files = FilePlan {
@@ -192,6 +193,7 @@ pub(super) fn run(
                 .collect(),
             kept: d.out.kept.clone(),
             settles: false,
+            same: d.out.same.clone(),
         };
         let settles = files.moves() || resumed || settled;
         let mut refusals = Vec::new();

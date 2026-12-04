@@ -6,10 +6,13 @@
 //! has neither answered nor skipped it, are both copies compared; equal
 //! bytes settle it. Nothing else reads content.
 //!
-//! A dry run compares; apply carries its result (`carried`) instead of
-//! reading again, and holds it only for a pair whose entries on both sides
-//! are still the ones compared. A pair that is not becomes a file conflict
-//! again, which the plan did not show, so nothing of the unit is written.
+//! The terminal's first dry run (or `--yes`'s one plan) compares. Every
+//! plan after it in that sync carries its result (`carried`) instead of
+//! reading again: a dry run planning the person's answers and the sync's
+//! own plan ([`confirmed`]), then apply (the plan's pairs). Each holds a
+//! pair only while its entries on both sides are still the ones compared
+//! ([`held`]). A pair that is not becomes a file conflict again, which the
+//! plan the person confirmed did not show, so nothing of it is written.
 
 use super::xfer::{Ops, Xfer};
 use crate::decide::{FileOutcome, comparable};
@@ -52,13 +55,26 @@ pub(crate) fn same(
     carried: Option<&[(Entry, Entry)]>,
 ) -> BTreeSet<String> {
     match carried {
-        Some(was) => cands
-            .iter()
-            .filter(|c| was.contains(c))
-            .map(|(h, _)| h.rel.clone())
-            .collect(),
+        Some(was) => held(cands, was),
         None => ops.same_bytes(x, cands),
     }
+}
+
+/// The paths of `cands` still exactly as compared: both entries, home's and
+/// this leaf's, equal to a pair of `was`. A side that changed since, by so
+/// much as its mtime, is not held, so its change is never recorded as
+/// synced (review R3-03).
+pub(crate) fn held(cands: &[(Entry, Entry)], was: &[(Entry, Entry)]) -> BTreeSet<String> {
+    let still = cands.iter().filter(|c| was.contains(c));
+    still.map(|(h, _)| h.rel.clone()).collect()
+}
+
+/// What the plan the person confirmed found the same bytes in unit `rel`,
+/// for this plan to hold instead of comparing (review R3-02); `None` when
+/// this plan compares.
+pub(crate) fn confirmed(ops: &Ops<'_>, rel: &str) -> Option<Vec<(Entry, Entry)>> {
+    let mine = ops.ctx.same?.iter().filter(|s| s.rel == rel);
+    Some(mine.map(|s| (s.home.clone(), s.leaf.clone())).collect())
 }
 
 /// The file conflicts of unit `rel` the person skipped.

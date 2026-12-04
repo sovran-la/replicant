@@ -58,6 +58,22 @@ pub struct SyncOpts {
     /// 25): left as they are while the rest of each unit goes.
     #[serde(default)]
     pub skip_files: Vec<FileRef>,
+    /// The would-be file conflicts the confirmed plan found the same bytes
+    /// ([`Plan::same_bytes`], rev 25). `Some`: this sync's own plan holds
+    /// each while both entries are still as compared, and reads nothing,
+    /// so a read failing now cannot change the plan the person confirmed
+    /// (review R3-02). `None` (`--yes`): it compares.
+    #[serde(default)]
+    pub same: Option<Vec<SameRef>>,
+}
+
+/// A would-be file conflict a plan found the same bytes on both sides
+/// (rev 25): its unit, and each side's entry as it was compared.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SameRef {
+    pub rel: String,
+    pub home: crate::native::manifest::Entry,
+    pub leaf: crate::native::manifest::Entry,
 }
 
 /// One file of a unit decided per file.
@@ -181,6 +197,7 @@ pub fn sync_with(
         accept_rollback: &opts.accept_rollback,
         resolve: &opts.resolve,
         skip_files: &opts.skip_files,
+        same: opts.same.as_deref(),
         ..ctx
     };
     let abort = progress.abort().clone();

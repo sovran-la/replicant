@@ -23,6 +23,10 @@ pub struct LeafCtx<'a> {
     /// and never compared by content, so the plan a sync makes again is
     /// the one the person answered.
     pub skip_files: &'a [crate::plan::apply::FileRef],
+    /// What the plan the person confirmed found the same bytes (rev 25):
+    /// `Some`, and this plan holds those pairs while both entries are as
+    /// compared, and compares nothing; `None`, and it compares.
+    pub same: Option<&'a [crate::plan::apply::SameRef]>,
 }
 
 impl LeafCtx<'_> {

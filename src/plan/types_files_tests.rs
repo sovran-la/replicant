@@ -28,6 +28,7 @@ fn per_file(push: &[&str], pull: &[&str], take: Option<Take>) -> PlannedUnit {
         }],
         kept: vec![],
         settles: true,
+        same: vec![],
     });
     u
 }

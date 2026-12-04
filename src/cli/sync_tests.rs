@@ -11,7 +11,7 @@ use std::cell::RefCell;
 
 #[path = "sync_term_tests.rs"]
 mod term;
-use term::{Script, answer, answers, ctrl_c};
+use term::{Script, answer, answers, ctrl_c, sames};
 
 struct Run {
     code: i32,
@@ -39,6 +39,7 @@ fn cli(bed: &Bed, home: &Home, a: &Args, lines: Vec<std::io::Result<String>>) ->
         accept_rollback: &[],
         resolve: &[],
         skip_files: &[],
+        same: None,
     };
     let call = |req: LocalRequest, on: &mut dyn FnMut(ProgressEvent)| -> Result<LocalReply> {
         match req {
@@ -46,6 +47,8 @@ fn cli(bed: &Bed, home: &Home, a: &Args, lines: Vec<std::io::Result<String>>) ->
                 no_wait,
                 accept_rollback,
                 resolve,
+                skip_files,
+                same,
             } => {
                 let mut line = match accept_rollback.is_empty() {
                     true => "dry-run".to_string(),
@@ -54,10 +57,14 @@ fn cli(bed: &Bed, home: &Home, a: &Args, lines: Vec<std::io::Result<String>>) ->
                 if !resolve.is_empty() {
                     line.push_str(&format!(" resolve:{}", answers(&resolve)));
                 }
+                line.push_str(&sames(&skip_files, same.as_deref()));
                 sent.borrow_mut().push(line);
+                // As the leaf daemon does.
                 let ctx = LeafCtx {
                     accept_rollback: &accept_rollback,
                     resolve: &resolve,
+                    skip_files: &skip_files,
+                    same: same.as_deref(),
                     ..ctx
                 };
                 Ok(LocalReply::Plan(Box::new(crate::plan::plan(
@@ -82,12 +89,9 @@ fn cli(bed: &Bed, home: &Home, a: &Args, lines: Vec<std::io::Result<String>>) ->
                         opts.skip
                     ));
                 }
-                if !opts.skip_files.is_empty() {
-                    let skipped: Vec<String> =
-                        opts.skip_files.iter().map(|f| f.to_string()).collect();
-                    let last = sent.borrow_mut().pop().unwrap_or_default();
-                    sent.borrow_mut()
-                        .push(format!("{last} skip-files:{skipped:?}"));
+                let carried = sames(&opts.skip_files, opts.same.as_deref());
+                if let Some(last) = sent.borrow_mut().last_mut() {
+                    last.push_str(&carried);
                 }
                 // Events in order, handed to the CLI's sink once the sync
                 // returns (a unit's counters come from its transfer's own

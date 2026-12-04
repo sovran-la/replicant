@@ -67,6 +67,37 @@ fn every_deletion_of_both_halves_is_shown_before_apply_this_plan() {
     assert_eq!(read(&bed.leaf_hd.join("work/new.txt")), "new on home\n");
 }
 
+/// What the first plan found the same bytes (`same.txt`) is carried, not
+/// read again, by the plan of the person's answers and by the sync, which
+/// is held to it; so are the skips (reviews R3-01, R3-02).
+#[test]
+fn the_same_bytes_and_the_skips_are_carried_with_the_answers() {
+    use crate::native::manifest::tests::set_mtime;
+    let (bed, home) = conflicted();
+    for (side, text) in [(&bed.home_hd, "home's\n"), (&bed.leaf_hd, "the leaf's\n")] {
+        testutil::write(&side.join("work/skipped.txt"), text);
+    }
+    for (side, secs) in [(&bed.home_hd, 7200), (&bed.leaf_hd, 3600)] {
+        let f = side.join("work/same.txt");
+        testutil::write(&f, "the same\n");
+        set_mtime(&f, crate::now_secs() - secs, 1);
+    }
+    let lines = vec![answer("1"), answer("s"), answer("y")];
+    let r = cli(&bed, &home, &tty(&bed), lines);
+    assert_eq!(r.code, 2, "{}{}", r.out, r.err);
+    let carried = r#"skip-files:["work/skipped.txt"] same:["work/same.txt"]"#;
+    assert_eq!(
+        r.sent,
+        [
+            "dry-run".to_string(),
+            format!("dry-run resolve:work:both.txt=home {carried}"),
+            format!("sync expect:true confirm:[] resolve:work:both.txt=home skip:[] {carried}"),
+        ]
+    );
+    assert_eq!(read(&bed.leaf_hd.join("work/both.txt")), "home's v2\n");
+    assert_eq!(read(&bed.leaf_hd.join("work/skipped.txt")), "the leaf's\n");
+}
+
 #[test]
 fn a_file_conflict_is_asked_planned_again_and_applied() {
     let (bed, home) = conflicted();

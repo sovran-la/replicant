@@ -3,14 +3,11 @@
 
 use super::journal::{Journal, Line};
 use super::wire::*;
-use crate::config::{
-    Addresses, Dirs, HomeEntry, LeafConfig, leaf::check_local, short_hostname, with_port,
-};
-use crate::plan::apply::{Outcome, Progress};
+use crate::config::{Dirs, LeafConfig};
+use crate::plan::apply::{Outcome, Progress, SyncOpts};
 use crate::plan::{self, HomeLink, LeafCtx};
 use crate::{Error, Result, paths};
 use link::Link;
-use std::path::PathBuf;
 
 pub struct Leaf {
     pub dirs: Dirs,
@@ -21,6 +18,8 @@ pub struct Leaf {
 mod link;
 #[path = "leaf_status.rs"]
 mod status;
+#[path = "leaf_subscribe.rs"]
+mod subscribe;
 #[path = "leaf_sweep.rs"]
 pub mod sweep;
 
@@ -101,24 +100,34 @@ impl Leaf {
                 no_wait,
                 accept_rollback,
                 resolve,
-            } => self.planning(&accept_rollback, &resolve, |link, ctx| {
-                Ok(LocalReply::Plan(Box::new(plan::plan(
-                    link, ctx, true, no_wait,
-                )?)))
-            }),
+                skip_files,
+                same,
+            } => {
+                let opts = SyncOpts {
+                    accept_rollback,
+                    resolve,
+                    skip_files,
+                    same,
+                    ..SyncOpts::default()
+                };
+                self.planning(&opts, |link, ctx| {
+                    Ok(LocalReply::Plan(Box::new(plan::plan(
+                        link, ctx, true, no_wait,
+                    )?)))
+                })
+            }
             LocalRequest::Sync { opts } => {
-                let (me, report) =
-                    self.planning(&opts.accept_rollback, &opts.resolve, |link, ctx| {
-                        // Best effort: an old backup left over costs disk, not the sync.
-                        let (backup, state) = (ctx.backup_dir(), ctx.state_dir);
-                        if let Err(e) =
-                            sweep::sweep(&backup, state, &self.journal, ctx.me, crate::now_secs())
-                        {
-                            eprintln!("replicant: could not sweep old resolved-pull backups: {e}");
-                        }
-                        let report = plan::apply::sync_with(link, ctx, &opts, progress)?;
-                        Ok((ctx.me.to_string(), report))
-                    })?;
+                let (me, report) = self.planning(&opts, |link, ctx| {
+                    // Best effort: an old backup left over costs disk, not the sync.
+                    let (backup, state) = (ctx.backup_dir(), ctx.state_dir);
+                    if let Err(e) =
+                        sweep::sweep(&backup, state, &self.journal, ctx.me, crate::now_secs())
+                    {
+                        eprintln!("replicant: could not sweep old resolved-pull backups: {e}");
+                    }
+                    let report = plan::apply::sync_with(link, ctx, &opts, progress)?;
+                    Ok((ctx.me.to_string(), report))
+                })?;
                 journal_unheard(&self.journal, &me, &report.outcome);
                 Ok(LocalReply::Synced(Box::new(report)))
             }
@@ -138,13 +147,13 @@ impl Leaf {
         }
     }
 
-    /// Run `f` with the link to home, as this host, and the plan context
-    /// (`accept`: `--accept-rollback`; `resolve`: the person's answers to
-    /// conflicts).
+    /// Run `f` with the link to home, as this host, and the plan context,
+    /// which takes from `opts` what the person told this sync so far
+    /// (`--accept-rollback`, answers, skips, what was found the same), so a
+    /// dry run plans what the sync would.
     fn planning<T>(
         &self,
-        accept: &[String],
-        resolve: &[crate::decide::Resolution],
+        opts: &SyncOpts,
         f: impl FnOnce(&dyn HomeLink, LeafCtx<'_>) -> Result<T>,
     ) -> Result<T> {
         let cfg = self.cfg()?;
@@ -158,89 +167,12 @@ impl Leaf {
                 cfg: &cfg,
                 state_dir: &state,
                 plane: plan::Plane::default(),
-                accept_rollback: accept,
-                resolve,
-                skip_files: &[],
+                accept_rollback: &opts.accept_rollback,
+                resolve: &opts.resolve,
+                skip_files: &opts.skip_files,
+                same: opts.same.as_deref(),
             },
         )
-    }
-
-    fn subscribe(
-        &self,
-        home: String,
-        address: Vec<String>,
-        credentials: Option<String>,
-        raw: Vec<String>,
-        as_local: Option<PathBuf>,
-    ) -> Result<LocalReply> {
-        let home_name = short_hostname(&home)
-            .ok_or_else(|| Error::Config(format!("{home:?} is not a host name")))?;
-        if let Some(local) = &as_local {
-            check_local(local)?;
-            if raw.len() != 1 {
-                return Err(Error::Path("--as maps exactly one path".into()));
-            }
-        }
-        let had_file = self.dirs.leaf().exists();
-        let mut cfg = match LeafConfig::load(&self.dirs.leaf())? {
-            Some(c) if c.home.name != home_name => {
-                return Err(Error::Refused(format!(
-                    "this leaf's home is {}; a leaf talks to exactly one home",
-                    c.home.name
-                )));
-            }
-            Some(c) => c,
-            None => LeafConfig {
-                name: None,
-                home_dir: None,
-                home: HomeEntry {
-                    name: home_name.clone(),
-                    address: Addresses::one(with_port(&home)),
-                    credentials: None,
-                    rsync_host: None,
-                    rsync_timeout_secs: None,
-                    streams: None,
-                },
-                as_local: Default::default(),
-            },
-        };
-        let replaced = replace_address(&mut cfg, had_file, address)?;
-        cfg.home.credentials = credentials.or(cfg.home.credentials);
-        cfg.save(&self.dirs.leaf())?;
-
-        // The list is saved before the request, so a home that is down can
-        // still be named now and reached later. If the request then fails,
-        // what the list replaced must still reach the terminal (review A29).
-        let with_note = |e: Error| {
-            if replaced.is_empty() {
-                e
-            } else {
-                Error::Noted(
-                    Box::new(e),
-                    format!(
-                        "--address replaced the saved list ({}); {} is now reached at: {}",
-                        replaced.join(", "),
-                        cfg.home.name,
-                        cfg.home.address
-                    ),
-                )
-            }
-        };
-        let reply = match self.link(&cfg).map_err(with_note)? {
-            Link::Host(r) | Link::Bootstrap(r, _) => r
-                .call(HomeRequest::Subscribe { paths: raw })
-                .map_err(with_note)?,
-        };
-        let HomeReply::Subscribed(mut out) = reply else {
-            return Err(Error::Remote(format!("unexpected reply: {reply:?}")));
-        };
-        if let (Some(local), Some(rel)) = (as_local, out.requested.first()) {
-            cfg.as_local.insert(rel.clone(), local);
-            cfg.save(&self.dirs.leaf())?;
-        }
-        out.addresses = cfg.home.address.iter().map(str::to_string).collect();
-        out.replaced = replaced;
-        Ok(LocalReply::Subscribed(out))
     }
 }
 
@@ -263,43 +195,3 @@ fn journal_unheard(journal: &Journal, me: &str, outcome: &Outcome) {
 #[cfg(test)]
 #[path = "leaf_tests.rs"]
 mod tests;
-
-/// What `--address` is replacing, when it drops any address that was saved:
-/// the whole saved list, so the terminal can show it. Nothing when nothing
-/// was saved (a list made up from the home's name is not a list anyone
-/// chose), or when every saved address is still listed.
-/// `--address` replaces the whole list. What it replaced is returned, for
-/// the terminal: an old command line with one address would otherwise
-/// silently cost the tailnet fallback. A list made up just now from the
-/// home's name (`had_file` false: no leaf.toml yet) was never saved, so
-/// replacing it is not worth a word (review A28). No `--address` keeps the
-/// list and replaces nothing.
-fn replace_address(
-    cfg: &mut LeafConfig,
-    had_file: bool,
-    address: Vec<String>,
-) -> Result<Vec<String>> {
-    if address.is_empty() {
-        return Ok(Vec::new());
-    }
-    let new = Addresses::new(address).map_err(|why| Error::Config(format!("--address: {why}")))?;
-    let was = had_file.then_some(&cfg.home.address);
-    let replaced = replaced_addresses(was, &new);
-    if !replaced.is_empty() {
-        eprintln!(
-            "replicant: --address replaces every address of {}: was {}, now {new}",
-            cfg.home.name, cfg.home.address
-        );
-    }
-    cfg.home.address = new;
-    Ok(replaced)
-}
-
-fn replaced_addresses(saved: Option<&Addresses>, new: &Addresses) -> Vec<String> {
-    match saved {
-        Some(was) if was.iter().any(|a| !new.as_slice().contains(&a.to_string())) => {
-            was.iter().map(str::to_string).collect()
-        }
-        _ => Vec::new(),
-    }
-}

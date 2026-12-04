@@ -73,3 +73,26 @@ fn candidates_stop_at_the_byte_budget_and_smaller_ones_still_fit() {
     let c = candidates(&conflicts(&all[1..]), &home, &leaf, &[]);
     assert_eq!(rels(&c), ["b", "d"]);
 }
+
+/// Review R3-03: a carried pair is held only while both entries are exactly
+/// the ones compared. This leaf's copy rewritten since (to other bytes of
+/// the same size, so only its mtime shows it) must not be held, or its edit
+/// would be recorded as synced and never pushed.
+#[test]
+fn a_carried_pair_is_held_only_while_both_entries_are_as_compared() {
+    let was = vec![(f("a", 5, 1), f("a", 5, 2)), (f("b", 5, 1), f("b", 5, 2))];
+    let held_of = |cands: Vec<(Entry, Entry)>| held(&cands, &was);
+    let exact = vec![(f("a", 5, 1), f("a", 5, 2))];
+    assert_eq!(held_of(exact), BTreeSet::from(["a".to_string()]));
+    let leaf_since = vec![(f("a", 5, 1), f("a", 5, 3))];
+    assert!(held_of(leaf_since).is_empty());
+    let home_since = vec![(f("a", 5, 4), f("a", 5, 2))];
+    assert!(held_of(home_since).is_empty());
+    // Each side's entry belongs to its own pair: a's home with b's leaf
+    // entry is no pair compared.
+    let crossed = vec![(f("a", 5, 1), f("b", 5, 2))];
+    assert!(held_of(crossed).is_empty());
+    let both = vec![(f("a", 5, 1), f("a", 5, 2)), (f("b", 5, 1), f("b", 5, 9))];
+    assert_eq!(held_of(both), BTreeSet::from(["a".to_string()]));
+    assert!(held(&[(f("a", 5, 1), f("a", 5, 2))], &[]).is_empty());
+}

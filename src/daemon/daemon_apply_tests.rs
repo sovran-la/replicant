@@ -195,6 +195,8 @@ fn an_interrupted_pull_shows_in_status_resumes_and_clears() {
             no_wait: true,
             accept_rollback: vec![],
             resolve: vec![],
+            skip_files: vec![],
+            same: None,
         },
     ) else {
         panic!()
@@ -273,3 +275,6 @@ fn a_push_over_mtls_is_listed_and_rolled_back_from_home_s_cli() {
     leaf.stop();
     home.stop();
 }
+
+#[path = "daemon_same_bytes_tests.rs"]
+mod same_bytes;

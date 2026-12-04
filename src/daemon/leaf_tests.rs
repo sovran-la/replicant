@@ -1,6 +1,8 @@
 //! The leaf's own journal copy of an interruption home did not hear of.
 
+use super::subscribe::{replace_address, replaced_addresses};
 use super::*;
+use crate::config::{Addresses, HomeEntry};
 
 #[test]
 fn an_interruption_home_did_not_hear_of_is_kept_here() {

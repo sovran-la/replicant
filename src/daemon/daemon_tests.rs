@@ -101,6 +101,8 @@ fn enroll_approve_status_dry_run_fleet_and_log_over_mtls() {
             no_wait: true,
             accept_rollback: vec![],
             resolve: vec![],
+            skip_files: vec![],
+            same: None,
         },
     ) else {
         panic!()
@@ -150,6 +152,8 @@ fn enroll_approve_status_dry_run_fleet_and_log_over_mtls() {
             no_wait: true,
             accept_rollback: vec![],
             resolve: vec![],
+            skip_files: vec![],
+            same: None,
         },
     )
     .unwrap_err()

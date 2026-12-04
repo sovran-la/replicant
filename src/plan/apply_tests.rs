@@ -52,6 +52,7 @@ pub(crate) fn ctx<'a>(
         accept_rollback: &[],
         resolve: &[],
         skip_files: &[],
+        same: None,
     }
 }
 

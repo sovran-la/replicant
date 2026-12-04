@@ -96,7 +96,7 @@ fn a_file_changed_after_its_manifest_was_read_asks_the_question() {
 
 /// A 0.4.14 home serves no pull to a dry run: the person is asked, and the
 /// sync's own plan, which home does serve, holds the answer or the skip
-/// rather than comparing again, so it is the plan the person answered.
+/// and compares nothing, so it is the plan the person answered.
 #[test]
 fn against_an_older_home_an_answer_or_a_skip_is_the_plan_applied() {
     let (bed, home) = synced(&[("keep.txt", "kept\n")]);
@@ -105,8 +105,9 @@ fn against_an_older_home_an_answer_or_a_skip_is_the_plan_applied() {
     let old = OldHome(inner(&bed, &home));
     let p = plan_over(&bed, &old);
     assert_eq!(work(&p).decision, per_file(&["a.txt", "b.txt"]));
-    // As `sync` at a terminal does: a taken copy is planned again, and that
-    // plan's digest is what the sync is held to.
+    // As `sync` at a terminal does: a taken copy is planned again with the
+    // skips and what the first plan found the same (nothing, here), and
+    // that plan's digest and same bytes are what the sync is held to.
     let mut opts = SyncOpts {
         skip_files: vec![FileRef {
             rel: "work".into(),
@@ -115,12 +116,17 @@ fn against_an_older_home_an_answer_or_a_skip_is_the_plan_applied() {
         ..taking(&[("a.txt", Take::Home)])
     };
     let (cfg, dirs) = (bed.leaf_cfg(), bed.leaf_dirs.state());
+    let first = p.same_bytes();
+    assert!(first.is_empty(), "{first:#?}");
     let answered = LeafCtx {
         resolve: &opts.resolve,
+        skip_files: &opts.skip_files,
+        same: Some(&first),
         ..ctx(&bed, &cfg, &dirs)
     };
     let p = crate::plan::plan(&old, answered, true, false).unwrap();
     opts.expect = Some(p.digest());
+    opts.same = Some(p.same_bytes());
     let r = sync_over(&bed, &inner(&bed, &home), &opts);
     assert_eq!(r.outcome, Outcome::Done, "{r:#?}");
     // The skipped one is still asked about, by the old home and the new.

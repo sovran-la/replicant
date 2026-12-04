@@ -680,8 +680,10 @@ large file, home's batch or start, chunks and end, each acked, then `Done`.
 No request, frame or version is new. It is compared as it arrives with
 this leaf's copy, a chunk at a time, and nothing is written. A dry run
 compares at most 1 GiB per unit, in path order (a pair past that is asked
-about), and every plan compares again: the terminal's dry run, the sync's
-own plan.
+about). One plan per sync compares: the terminal's first dry run, or
+`--yes`'s one plan. Every plan after it in that sync carries what it found
+the same instead (below), so a read is never made twice, and one failing
+later cannot change the plan the person confirmed (review R3-02).
 
 Equal only if every check holds: home sent the entry its manifest showed
 (a file home changed since is not; one it sees change while it sends is
@@ -697,16 +699,21 @@ side goes over as any does. If either side changed after it was compared,
 the recorded entry is not what that side holds, the record is not exact,
 both hashes are `unresolved` (R0-01), and the change is decided next time.
 
-Apply does not read again: the sync's own plan carries what it compared,
-and apply holds a pair the same only while both entries are exactly the
-ones compared. One that is not is a file conflict again, which the plan
-did not show, so nothing of the unit is written. A file the person answered
-or skipped is never compared, so the plan a sync makes again is the one the
-person answered. That matters against a 0.4.14 home, which refuses a pull
-under a dry run's queue entry: the terminal's dry run asks, and the sync's
-own plan (under a sync's entry, which 0.4.14 serves) must not settle what
-the person was asked about. `--yes` plans once under a sync's entry, so it
-settles the same bytes against either home.
+Nothing reads again after that plan. The CLI sends the pairs it found the
+same (each side's entry as compared) with the dry run that plans the
+person's answers, and the confirmed plan's with the sync; the sync's own
+plan carries them to apply. Each holds a pair the same only while both
+entries are exactly the ones compared, and compares nothing else. One that
+is not is a file conflict again, which the plan the person confirmed did
+not show, so nothing of the unit is written, and the next sync compares
+afresh. A file the person answered or skipped is never compared, and its
+skip goes with the dry run of the answers as with the sync (review R3-01),
+so the plan a sync makes again is the one the person answered. That
+matters against a 0.4.14 home, which refuses a pull under a dry run's
+queue entry: the terminal's dry run asks, and the sync's own plan (under a
+sync's entry, which 0.4.14 serves) must not settle what the person was
+asked about. `--yes` plans once under a sync's entry, so it settles the
+same bytes against either home.
 
 Directories, links and modes are entries like files: an empty directory is
 created and deleted as a file is, a mode-only change goes over (resent
@@ -882,14 +889,14 @@ leaf says home did not journal it and the fleet view misses that report,
 as with 0.4.12's `resolved`. A 0.4.14 home refuses a pull under a dry
 run's queue entry, so against one the terminal asks about a file a 0.4.15
 home would settle by its bytes; `--yes`, under a sync's entry, settles it
-against either. The CLI and its daemon speak local wire 8
-(plans, answers): one machine, one install, restart the daemon. A leaf
-downgraded to 0.4.14 reads the hashes (an `unresolved` one is a whole
-conflict to it), ignores the sidecars, and refuses a per-file marker by its
-record version rather than resume it whole. That refusal is not the unit's
-alone: every plan reads all of this leaf's markers, so every `status` and
-`sync` on that leaf fails until 0.4.15 is installed again and the unit
-resumed (review R0-12). Fail-closed, as intended.
+against either. The CLI and its daemon speak local wire 8 (plans, answers,
+skips, the same bytes carried): one machine, one install, restart the
+daemon. A leaf downgraded to 0.4.14 reads the hashes (an `unresolved` one
+is a whole conflict to it), ignores the sidecars, and refuses a per-file
+marker by its record version rather than resume it whole. That refusal is
+not the unit's alone: every plan reads all of this leaf's markers, so
+every `status` and `sync` on that leaf fails until 0.4.15 is installed
+again and the unit resumed (review R0-12). Fail-closed, as intended.
 
 ### Collect, then apply
 

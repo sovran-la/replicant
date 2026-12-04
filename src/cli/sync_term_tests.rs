@@ -55,3 +55,24 @@ pub(super) fn answers(r: &[crate::decide::Resolution]) -> String {
         .collect();
     each.join(",")
 }
+
+/// The person's skips and the same bytes a request carries, as `sent`
+/// records them: ` skip-files:[..]`, ` same:[..]`, each only when any.
+pub(super) fn sames(
+    skips: &[crate::plan::apply::FileRef],
+    same: Option<&[crate::plan::apply::SameRef]>,
+) -> String {
+    let mut s = String::new();
+    if !skips.is_empty() {
+        let v: Vec<String> = skips.iter().map(|f| f.to_string()).collect();
+        s.push_str(&format!(" skip-files:{v:?}"));
+    }
+    if let Some(same) = same.filter(|v| !v.is_empty()) {
+        let v: Vec<String> = same
+            .iter()
+            .map(|p| format!("{}/{}", p.rel, p.home.rel))
+            .collect();
+        s.push_str(&format!(" same:{v:?}"));
+    }
+    s
+}

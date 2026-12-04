@@ -78,7 +78,7 @@ pub type Call<'c> = &'c dyn Fn(LocalRequest, &mut dyn FnMut(ProgressEvent)) -> R
 /// Run `sync`; the return value is the exit code.
 pub fn run(a: &Args, t: &mut Term<'_>, call: Call<'_>) -> Result<i32> {
     if a.dry_run {
-        let p = plan(a, call, &[])?;
+        let p = plan(a, call, None)?;
         let code = if p.blocked() { 2 } else { 0 };
         let text = render::plan(&p, a.verbose, t.style);
         return show(a, t, code, text, &p, false);
@@ -92,7 +92,7 @@ pub fn run(a: &Args, t: &mut Term<'_>, call: Call<'_>) -> Result<i32> {
             "--json needs --dry-run or --yes: a question cannot be answered in JSON".into(),
         ));
     }
-    let p = plan(a, call, &[])?;
+    let p = plan(a, call, None)?;
     let text = render::plan(&p, a.verbose, t.style);
     let blocked = blockers(
         &p,
@@ -125,11 +125,13 @@ pub fn run(a: &Args, t: &mut Term<'_>, call: Call<'_>) -> Result<i32> {
         return Ok(1);
     };
     // A resolved conflict is a transfer with a dry run of its own: what it
-    // overwrites is shown before anything else is asked.
+    // overwrites is shown before anything else is asked. It plans what the
+    // person answered: their skips, and the bytes the first plan found the
+    // same, are not compared again (reviews R3-01, R3-02).
     let p = match answers.resolve.is_empty() {
         true => p,
         false => {
-            let p = plan(a, call, &answers.resolve)?;
+            let p = plan(a, call, Some((&answers, &p)))?;
             writeln!(t.out, "resolved:")?;
             for u in p.units.iter().filter(|u| answers.takes(&u.rel)) {
                 write!(t.out, "{}", render::unit(&p, u, a.verbose, t.style))?;
@@ -172,15 +174,21 @@ pub fn run(a: &Args, t: &mut Term<'_>, call: Call<'_>) -> Result<i32> {
         writeln!(t.out, "not applied; nothing written")?;
         return Ok(1);
     }
-    let code = send(a, t, confirm, Some(p.digest()), &answers, false, call)?;
+    let code = send(a, t, confirm, Some(&p), &answers, false, call)?;
     skipped(code, t)
 }
 
-fn plan(a: &Args, call: Call<'_>, resolve: &[crate::decide::Resolution]) -> Result<Plan> {
+/// A dry run. `answered`: the person's answers so far, and the plan they
+/// answered, whose same bytes this one holds rather than reading again.
+fn plan(a: &Args, call: Call<'_>, answered: Option<(&Answers, &Plan)>) -> Result<Plan> {
     let req = LocalRequest::DryRun {
         no_wait: a.no_wait,
         accept_rollback: a.accept_rollback.clone(),
-        resolve: resolve.to_vec(),
+        resolve: answered.map(|(x, _)| x.resolve.clone()).unwrap_or_default(),
+        skip_files: answered
+            .map(|(x, _)| x.skip_files.clone())
+            .unwrap_or_default(),
+        same: answered.map(|(_, p)| p.same_bytes()),
     };
     match call(req, &mut |_| {})? {
         LocalReply::Plan(p) => Ok(*p),
@@ -206,12 +214,14 @@ fn ask(t: &mut Term<'_>, q: &str) -> Result<bool> {
     }
 }
 
-/// Send the sync and show what it did.
+/// Send the sync and show what it did. `confirmed`: the plan the person
+/// confirmed, which the sync is held to and whose same bytes it carries;
+/// `None` (`--yes`): whatever the sync plans.
 fn send(
     a: &Args,
     t: &mut Term<'_>,
     confirm_delete: Vec<String>,
-    expect: Option<String>,
+    confirmed: Option<&Plan>,
     answers: &Answers,
     with_plan: bool,
     call: Call<'_>,
@@ -219,11 +229,12 @@ fn send(
     let opts = SyncOpts {
         no_wait: a.no_wait,
         confirm_delete,
-        expect,
+        expect: confirmed.map(Plan::digest),
         accept_rollback: a.accept_rollback.clone(),
         resolve: answers.resolve.clone(),
         skip: answers.skip.clone(),
         skip_files: answers.skip_files.clone(),
+        same: confirmed.map(Plan::same_bytes),
     };
     let mut streamed = 0;
     let reply = {

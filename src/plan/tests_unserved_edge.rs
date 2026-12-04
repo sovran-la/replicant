@@ -99,6 +99,7 @@ fn a_baseline_an_older_home_says_nothing_about_is_not_served() {
         accept_rollback: &[],
         resolve: &[],
         skip_files: &[],
+        same: None,
     };
     let p = plan(&link, ctx, false, false).unwrap();
     assert_eq!(

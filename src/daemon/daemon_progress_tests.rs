@@ -84,6 +84,8 @@ fn a_sync_streams_each_unit_before_its_report() {
             no_wait: false,
             accept_rollback: vec![],
             resolve: vec![],
+            skip_files: vec![],
+            same: None,
         },
         LocalRequest::Status,
     ] {

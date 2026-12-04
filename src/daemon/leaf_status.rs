@@ -48,6 +48,7 @@ impl Leaf {
                     accept_rollback: &[],
                     resolve: &[],
                     skip_files: &[],
+                    same: None,
                 },
                 false,
                 false,

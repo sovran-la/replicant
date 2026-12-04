@@ -11,6 +11,8 @@ use crate::native::manifest::tests::set_mtime;
 use crate::native::tests_fixture::{Fault, Faulty};
 use std::sync::Mutex;
 
+#[path = "apply_files_same_carried_tests.rs"]
+mod carried;
 #[path = "apply_files_same_fallback_tests.rs"]
 mod fallback;
 
