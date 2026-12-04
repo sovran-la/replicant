@@ -8,13 +8,17 @@
 //! home same,    leaf changed    → this leaf's goes over (push)
 //! both changed, both gone       → nothing
 //! both changed, the same now    → nothing
+//! both changed, the same bytes  → nothing (two regular files, one size and mode)
 //! both changed, one gone        → the modified copy is kept: it goes to the side that deleted it
 //! both changed, differently     → file conflict
 //! ```
 //!
 //! *Changed* compares a side only with its own baseline entry, every field
 //! of it; *the same* across the sides is the transfer's comparison
-//! ([`crate::native::diff::same`]). Two tree rules keep it whole: a path
+//! ([`crate::native::diff::same`]). *The same bytes* is the one place
+//! content is read (owner decision, 2026-12-03): a would-be conflict
+//! between two regular files of one size and mode whose bytes the dry run
+//! found equal ([`decide_files_with`]). Two tree rules keep it whole: a path
 //! whose kind differs between the sides takes its subtree with it into a
 //! conflict, and one whose kind change would replace a directory on the
 //! other side is a conflict if that side added or modified anything under it
@@ -50,6 +54,10 @@ pub struct FileOutcome {
     /// Paths the modified-against-deleted row brings back to the side
     /// that deleted them: someone deleted them, and the plan says so.
     pub kept: Vec<String>,
+    /// Would-be conflicts settled by their bytes: (home's entry, this
+    /// leaf's entry) as they were compared, in path order. Nothing moves;
+    /// the baseline records each side's entry.
+    pub same: Vec<(Entry, Entry)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,6 +77,14 @@ fn alike(a: Option<&Entry>, b: Option<&Entry>) -> bool {
     }
 }
 
+/// Both sides hold `p` as a regular file of one size and mode: the only
+/// would-be conflict whose bytes are worth comparing.
+pub fn comparable(h: Option<&Entry>, l: Option<&Entry>) -> bool {
+    use crate::native::manifest::EntryKind::File;
+    matches!((h, l), (Some(h), Some(l))
+        if h.kind == File && l.kind == File && h.size == l.size && h.mode == l.mode)
+}
+
 /// Decide every path of a unit. `answers`: the person's take per conflict
 /// path (a conflict not named is left as it is).
 pub fn decide_files(
@@ -76,6 +92,19 @@ pub fn decide_files(
     home: &Manifest,
     leaf: &Manifest,
     answers: &[(String, Take)],
+) -> FileOutcome {
+    decide_files_with(base, home, leaf, answers, &BTreeSet::new())
+}
+
+/// [`decide_files`], `same` naming the paths whose bytes were found equal on
+/// both sides. Such a path settles only where the table would otherwise
+/// call it a file conflict between two [`comparable`] files.
+pub fn decide_files_with(
+    base: &Sides,
+    home: &Manifest,
+    leaf: &Manifest,
+    answers: &[(String, Take)],
+    same: &BTreeSet<String>,
 ) -> FileOutcome {
     let mut paths: BTreeSet<&str> = BTreeSet::new();
     for e in base.leaf.iter().chain(&base.home) {
@@ -111,6 +140,12 @@ pub fn decide_files(
             (true, false) => Row::Pull,
             (false, true) => Row::Push,
             (true, true) if alike(h, l) => Row::Nothing,
+            (true, true) if same.contains(p) && comparable(h, l) => {
+                if let (Some(h), Some(l)) = (h, l) {
+                    out.same.push((h.clone(), l.clone()));
+                }
+                Row::Nothing
+            }
             (true, true) => match (h, l) {
                 (None, Some(_)) => {
                     out.kept.push(p.to_string());

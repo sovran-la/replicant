@@ -160,6 +160,7 @@ impl Leaf {
                 plane: plan::Plane::default(),
                 accept_rollback: accept,
                 resolve,
+                skip_files: &[],
             },
         )
     }

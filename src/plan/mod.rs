@@ -15,6 +15,7 @@ pub use ctx::LeafCtx;
 mod decide_all;
 mod diff;
 mod diff_files;
+mod diff_same;
 mod diff_xfer;
 mod dirty;
 mod files_record;

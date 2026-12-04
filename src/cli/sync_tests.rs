@@ -38,6 +38,7 @@ fn cli(bed: &Bed, home: &Home, a: &Args, lines: Vec<std::io::Result<String>>) ->
         plane: Default::default(),
         accept_rollback: &[],
         resolve: &[],
+        skip_files: &[],
     };
     let call = |req: LocalRequest, on: &mut dyn FnMut(ProgressEvent)| -> Result<LocalReply> {
         match req {

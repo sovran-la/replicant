@@ -138,6 +138,7 @@ fn plan_of_accepting(bed: &Bed, home: &Home, accept: &[&str]) -> crate::plan::Pl
     let ctx = crate::plan::LeafCtx {
         accept_rollback: &accept,
         resolve: &[],
+        skip_files: &[],
         ..crate::plan::apply::tests::ctx(bed, &cfg, &dirs)
     };
     crate::plan::plan(&link, ctx, true, false).unwrap()

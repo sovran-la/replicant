@@ -18,10 +18,13 @@ use crate::{Error, Result};
 use std::path::PathBuf;
 use std::time::Duration;
 
+#[path = "transfer_compare.rs"]
+mod compare;
 #[path = "transfer_run.rs"]
 mod run;
 #[path = "transfer_watch.rs"]
 mod watch;
+pub use compare::COMPARE_BYTES;
 
 /// One unit's transfer.
 #[derive(Debug, Clone)]

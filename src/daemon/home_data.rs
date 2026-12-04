@@ -3,8 +3,10 @@
 //!
 //! A data connection is admitted like a control request (a pinned host's
 //! own certificate, never the bootstrap), and only for the host holding
-//! the head of the queue under an entry taken for a sync, for a unit home
-//! serves it. A push additionally needs its marker on home (`BeginPush`):
+//! the head of the queue, for a unit home serves it. A push needs an entry
+//! taken for a sync; a pull, which only reads home, any entry, a dry run's
+//! too: a dry run compares files both sides changed by their bytes (rev
+//! 25, owner decision 2026-12-03). A push additionally needs its marker on home (`BeginPush`):
 //! that names the push whose backup the receiver renames replaced files
 //! into. The head of the queue is checked again as the transfer runs, so a
 //! lease that expires mid-unit stops home's side too.
@@ -119,7 +121,8 @@ impl Home {
             key,
         };
         let host = served.host.clone();
-        let still = || self.at_head(hello.lease, &host);
+        let writes = hello.direction == Direction::Push;
+        let still = || self.head_of(hello.lease, &host, writes);
         let r = conn
             .send(&Frame::new(Kind::Ready, vec![]))
             .and_then(|()| conn.set_timeout(hello.ack_timeout()))
@@ -141,7 +144,7 @@ impl Home {
         j: &mut Vec<String>,
     ) -> Result<serve::Served> {
         let host = self.admit_data(caller, &h.host, j)?;
-        self.at_head(h.lease, &host)?;
+        self.head_of(h.lease, &host, h.direction == Direction::Push)?;
         let (spec, _) = self.spec_of(&host, &h.rel)?;
         // What home never sends or writes, whatever the leaf asks: the
         // root's excludes and the host's carve-outs inside the unit.

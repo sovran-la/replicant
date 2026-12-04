@@ -5,6 +5,9 @@
 //!   what was sent (or a directory the receiver kept for what the unit does
 //!   not sync, review R0-02); on its source, the entry it was sent as, so a
 //!   source changed after it was sent reads as changed and goes next time;
+//! - a path the sides hold with the same bytes (rev 25, owner decision
+//!   2026-12-03): each side's entry as it was compared, so a change since
+//!   reads as changed (and is not exact, below);
 //! - a path the sides now hold alike: each side's entry now;
 //! - any other (a skipped conflict, a path that moved while the sync ran):
 //!   the old baseline's entries, so it reads as changed again.
@@ -57,13 +60,16 @@ fn landed(want: Option<&Entry>, now: Option<&Entry>) -> bool {
 
 /// The new baseline's sides from the old one `base`, both sides as read
 /// after the halves, and the halves carried out (none at plan time, to see
-/// what would settle). `unresolved`: the skipped conflicts' paths.
+/// what would settle). `unresolved`: the skipped conflicts' paths. `same`:
+/// the pairs settled by their bytes, (home's entry, this leaf's) as
+/// compared, in path order.
 pub(crate) fn record(
     base: &Sides,
     home: &Manifest,
     leaf: &Manifest,
     halves: Option<(Half<'_>, Half<'_>)>,
     unresolved: Vec<String>,
+    same: &[(Entry, Entry)],
 ) -> Recorded {
     let (pushed, pulled) = match halves {
         Some((push, pull)) => (written(push.changes), written(pull.changes)),
@@ -86,21 +92,26 @@ pub(crate) fn record(
     let mut missed = Vec::new();
     for p in paths {
         let (h, l) = (home.get(p), leaf.get(p));
-        let (rh, rl) = match halves {
-            Some((push, _)) if pushed.contains(p) => {
+        let compared = same
+            .binary_search_by(|(sh, _)| sh.rel.as_str().cmp(p))
+            .ok()
+            .map(|i| &same[i]);
+        let (rh, rl) = match (halves, compared) {
+            (Some((push, _)), _) if pushed.contains(p) => {
                 let sent = push.want.get(p);
                 if !landed(sent, h) {
                     missed.push(p.to_string());
                 }
                 (h, sent)
             }
-            Some((_, pull)) if pulled.contains(p) => {
+            (Some((_, pull)), _) if pulled.contains(p) => {
                 let sent = pull.want.get(p);
                 if !landed(sent, l) {
                     missed.push(p.to_string());
                 }
                 (sent, l)
             }
+            (_, Some((sh, sl))) => (Some(sh), Some(sl)),
             _ if alike(h, l) => (h, l),
             _ => (base.home_at(p), base.leaf_at(p)),
         };

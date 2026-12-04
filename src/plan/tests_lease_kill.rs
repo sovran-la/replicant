@@ -74,6 +74,7 @@ fn a_lost_lease_during_the_dry_runs_fails_the_plan() {
         plane: Default::default(),
         accept_rollback: &[],
         resolve: &[],
+        skip_files: &[],
     };
     let started = Instant::now();
     let err = std::thread::scope(|s| {

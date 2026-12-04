@@ -31,7 +31,7 @@ fn under(rel: &str, delete: &[(String, bool)]) -> Vec<(String, bool)> {
 }
 
 impl Transfer {
-    fn hello(&self, env: &Env<'_>) -> Hello {
+    pub(super) fn hello(&self, env: &Env<'_>) -> Hello {
         Hello {
             version: DATA_VERSION,
             host: env.me.into(),
@@ -46,7 +46,7 @@ impl Transfer {
 
     /// `n` data connections to home, said hello on; in-process, home's
     /// side of each runs on a thread of `s`.
-    fn connect<'s, 'e: 's>(
+    pub(super) fn connect<'s, 'e: 's>(
         &self,
         env: &'e Env<'e>,
         n: usize,

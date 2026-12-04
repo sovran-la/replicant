@@ -67,7 +67,14 @@ pub(super) fn finish(
             want: &d.want_leaf,
         },
     );
-    let rec = record(&d.base, &home_now, &leaf_now, Some(halves), d.open());
+    let rec = record(
+        &d.base,
+        &home_now,
+        &leaf_now,
+        Some(halves),
+        d.open(),
+        &d.out.same,
+    );
     if !rec.missed.is_empty() {
         let some: Vec<&str> = rec.missed.iter().take(5).map(String::as_str).collect();
         let why = format!(

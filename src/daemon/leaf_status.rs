@@ -47,6 +47,7 @@ impl Leaf {
                     plane: plan::Plane::default(),
                     accept_rollback: &[],
                     resolve: &[],
+                    skip_files: &[],
                 },
                 false,
                 false,

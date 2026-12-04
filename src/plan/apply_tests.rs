@@ -51,6 +51,7 @@ pub(crate) fn ctx<'a>(
         plane: Default::default(),
         accept_rollback: &[],
         resolve: &[],
+        skip_files: &[],
     }
 }
 

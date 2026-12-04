@@ -144,8 +144,9 @@ fn both_gone_and_both_the_same_now_are_nothing() {
     assert_eq!(out, FileOutcome::default());
 }
 
-/// Two machines making the same edit on their own differ in mtime: that is
-/// a conflict, never a silent pick.
+/// Two machines making the same edit on their own differ in mtime: by its
+/// entries alone that is a conflict, never a silent pick. Only the dry run's
+/// comparison of the bytes settles it (`per_file_same_tests.rs`).
 #[test]
 fn the_same_edit_made_twice_is_a_conflict() {
     let base = vec![f("x", 1, 10)];
@@ -284,3 +285,6 @@ fn the_december_third_case_is_five_push_deletes_and_one_pull() {
 
 #[path = "per_file_tree_tests.rs"]
 mod tree;
+
+#[path = "per_file_same_tests.rs"]
+mod same;

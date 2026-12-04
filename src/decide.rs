@@ -63,7 +63,7 @@ mod resolve;
 mod rollback;
 mod unserved;
 pub use decision::Decision;
-pub use per_file::{FileConflict, FileOutcome, decide_files};
+pub use per_file::{FileConflict, FileOutcome, comparable, decide_files, decide_files_with};
 pub use resolve::{Resolution, Resolvable, Take, resolvable};
 pub use rollback::{Held, RolledBackPush, hold_rolled_back};
 pub use unserved::{UnservedInputs, UnservedReason, decide_unserved, files_here};

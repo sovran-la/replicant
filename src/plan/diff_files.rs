@@ -7,16 +7,17 @@
 //! inside a loose unit are units of their own, which neither half lists.
 
 use super::diff::{changed_since, summarize};
+use super::diff_same;
 use super::diff_xfer::Scope;
 use super::files_record::record;
 use super::xfer::{Ops, PlannedXfer, Xfer};
 use super::{ConflictSides, FilePlan, PlannedUnit, leaf_case_insensitive};
 use crate::baseline::Baseline;
 use crate::baseline_files::{self, Loaded, Sides};
-use crate::decide::{Decision, FileOutcome, Take, decide_files};
+use crate::decide::{Decision, FileOutcome, Take, decide_files, decide_files_with};
 use crate::guard;
 use crate::marker::{Direction, Marker};
-use crate::native::manifest::Manifest;
+use crate::native::manifest::{Entry, Manifest};
 use crate::native::select::{desired, half};
 use crate::native::transfer::{Diffed, skipped_notes};
 use crate::units::SideUnit;
@@ -28,6 +29,9 @@ use crate::{Error, Result};
 pub(crate) struct PlannedFiles {
     pub push: PlannedXfer,
     pub pull: PlannedXfer,
+    /// The pairs the dry run found the same bytes ([`super::diff_same`]):
+    /// apply holds them, unread, while both entries are as compared.
+    pub same: Vec<(Entry, Entry)>,
 }
 
 /// A per-file unit read and decided.
@@ -79,15 +83,24 @@ pub(crate) fn answers(ops: &Ops<'_>, rel: &str) -> Vec<(String, Take)> {
 }
 
 /// Read both sides of `x`'s unit (a push: leaf source, home target) and
-/// decide every path against `base`.
+/// decide every path against `base`. Would-be conflicts between files of
+/// one size and mode are compared by content, or, with `carried`, held to
+/// what the plan compared ([`super::diff_same`]).
 pub(crate) fn decide(
     ops: &Ops<'_>,
     x: &Xfer,
     base: Sides,
     answers: &[(String, Take)],
+    carried: Option<&[(Entry, Entry)]>,
 ) -> Result<Decided> {
     let (leaf, home) = ops.manifests(x)?;
-    let out = decide_files(&base, &home, &leaf, answers);
+    let mut out = decide_files(&base, &home, &leaf, answers);
+    let skipped = diff_same::skipped(ops, &x.rel);
+    let cands = diff_same::candidates(&out, &home, &leaf, &skipped);
+    let same = diff_same::same(ops, x, &cands, carried);
+    if !same.is_empty() {
+        out = decide_files_with(&base, &home, &leaf, answers, &same);
+    }
     let want_home = desired(&home, &leaf, &out.push);
     let want_leaf = desired(&leaf, &home, &out.pull);
     let notes = skipped_notes(&leaf, &home);
@@ -153,6 +166,7 @@ pub(super) fn run(
             out[i] = Some(PlannedFiles {
                 push: seen.clone(),
                 pull: seen,
+                same: vec![],
             });
             continue;
         }
@@ -160,8 +174,9 @@ pub(super) fn run(
             continue;
         };
         let base = base_of(ops.ctx.state_dir, baselines.iter().find(|b| b.rel == p.rel))?;
-        let d = decide(ops, &x, base, &answers(ops, &p.rel))?;
-        let settled = record(&d.base, &d.home, &d.leaf, None, d.open()).sides != d.base;
+        let d = decide(ops, &x, base, &answers(ops, &p.rel), None)?;
+        let settled =
+            record(&d.base, &d.home, &d.leaf, None, d.open(), &d.out.same).sides != d.base;
         let files = FilePlan {
             push: summarize(&d.push.itemized),
             pull: summarize(&d.pull.itemized),
@@ -224,6 +239,7 @@ pub(super) fn run(
                 xfer: pull_x,
                 target: d.leaf,
             },
+            same: d.out.same,
         });
     }
     Ok(out)

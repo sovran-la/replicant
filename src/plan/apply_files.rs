@@ -94,7 +94,8 @@ pub(super) fn apply(
     let lease = watch.id();
     let b: Option<Baseline> = baseline::store(ctx.state_dir).get(&u.rel)?;
     let base = diff_files::base_of(ctx.state_dir, b.as_ref())?;
-    let d = diff_files::decide(ops, &f.push.xfer, base, &diff_files::answers(ops, &u.rel))?;
+    let answers = diff_files::answers(ops, &u.rel);
+    let d = diff_files::decide(ops, &f.push.xfer, base, &answers, Some(&f.same))?;
     if !as_planned(u, f, &d) {
         return Ok(changed(u));
     }

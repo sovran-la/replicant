@@ -1,7 +1,8 @@
 //! Data connections on home's mTLS listener: admitted like a request (a
-//! pinned host's own certificate), only for the head of the queue under a
-//! sync's entry, for a unit home serves, and no more of them per unit than
-//! `[daemon] streams`. And home's manifest of a unit over a request.
+//! pinned host's own certificate), only for the head of the queue (a push
+//! under a sync's entry, a pull under any), for a unit home serves, and no
+//! more of them per unit than `[daemon] streams`. And home's manifest of a
+//! unit over a request.
 
 use super::test_certs::{dial, leaf_identity};
 use super::wire::{HomeReply, HomeRequest};
@@ -69,8 +70,21 @@ fn the_head_of_the_queue_gets_a_data_connection_and_nobody_else_does() {
 
     leaf.call(HomeRequest::Release { lease: id }).unwrap();
     let dry = lease(&leaf, false);
-    let reads = refused(hello(dry, "work", Direction::Pull));
-    assert!(reads.contains("writes nothing"), "{reads}");
+    // A pull only reads home: a dry run's entry gets one, to compare files
+    // both sides changed by their bytes (rev 25, owner decision
+    // 2026-12-03). A push under it is still refused.
+    let mut c = leaf.data(&hello(dry, "work", Direction::Pull)).unwrap();
+    c.send(&Frame::json(Kind::Get, &vec!["a.txt"]).unwrap())
+        .unwrap();
+    let batch = c.recv().unwrap();
+    assert_eq!(batch.kind, Kind::Batch);
+    let (entries, bytes) = crate::native::frame::unbatch(&batch).unwrap();
+    assert_eq!((entries[0].rel.as_str(), bytes), ("a.txt", &b"x"[..]));
+    c.send(&Frame::new(Kind::Ack, vec![])).unwrap();
+    assert_eq!(c.recv().unwrap().kind, Kind::Done);
+    c.send(&Frame::new(Kind::Done, vec![])).unwrap();
+    let writes = refused(hello(dry, "work", Direction::Push));
+    assert!(writes.contains("writes nothing"), "{writes}");
     d.stop();
 }
 
@@ -264,68 +278,5 @@ fn an_in_process_link_serves_its_data_connection_on_the_callers_thread() {
     });
 }
 
-/// Over the mTLS listener too, the version is judged before the request is
-/// read: a leaf of another version, whose `HomeCall` may be shaped
-/// differently, hears which versions disagree (review A32). And home's
-/// bytes for a subscribe outcome carry no empty `addresses`/`replaced`,
-/// so a 0.4.4 leaf reads them unchanged (review X4).
-#[test]
-fn a_mis_shaped_request_over_mtls_is_refused_by_version() {
-    use std::io::Write;
-    let bed = Bed::enrolled();
-    let d = home(&bed);
-    let id = leaf_identity(&bed, "leaf");
-    let ident = super::tls::Identity::load(&id).unwrap();
-    let dialer = super::remote::Dialer::new(&ident, std::time::Duration::from_secs(5)).unwrap();
-    let addr = d.tcp_addr().unwrap().to_string();
-    let t = std::time::Duration::from_secs(5);
-
-    let answer_to = |line: &str| -> super::wire::HomeAnswer {
-        let mut s = dialer.connect(&addr, t).unwrap();
-        s.write_all(line.as_bytes()).unwrap();
-        super::remote::recv(&mut s).unwrap()
-    };
-    // 0.4.2 shape, another version: version first.
-    let old = format!(
-        "{{\"version\":{},\"host\":\"leaf\",\"home_dir\":\"{}\",\"request\":{{\"Nonsense\":1}}}}\n",
-        super::wire::WIRE_VERSION - 1,
-        bed.leaf_hd.display()
-    );
-    let err = answer_to(&old).result.unwrap_err();
-    assert!(
-        err.contains(&format!("wire version {}", super::wire::WIRE_VERSION - 1))
-            && err.contains("run the same replicant on both"),
-        "{err}"
-    );
-    assert!(!err.contains("unreadable"), "{err}");
-    // The same shape claiming this version is a field problem.
-    let same = old.replace(
-        &format!("\"version\":{}", super::wire::WIRE_VERSION - 1),
-        &format!("\"version\":{}", super::wire::WIRE_VERSION),
-    );
-    let err = answer_to(&same).result.unwrap_err();
-    assert!(err.contains("unreadable message"), "{err}");
-
-    let empty = super::wire::HomeAnswer {
-        result: Ok(HomeReply::Subscribed(super::wire::SubscribeOutcome {
-            enrolled: true,
-            home: "h".into(),
-            requested: vec!["a".into()],
-            paths: vec!["a".into()],
-            absorbed: vec![],
-            addresses: vec![],
-            replaced: vec![],
-        })),
-        journal: vec![],
-    };
-    let bytes = serde_json::to_string(&empty).unwrap();
-    assert!(
-        !bytes.contains("addresses") && !bytes.contains("replaced"),
-        "{bytes}"
-    );
-    let back: super::wire::HomeAnswer = serde_json::from_str(&bytes).unwrap();
-    assert!(
-        matches!(back.result, Ok(HomeReply::Subscribed(o)) if o.addresses.is_empty() && o.replaced.is_empty() && o.paths == vec!["a".to_string()])
-    );
-    d.stop();
-}
+#[path = "daemon_data_version_tests.rs"]
+mod version;

@@ -185,3 +185,21 @@ fn changes_on_both_sides_to_different_files_ask_only_to_apply() {
     assert_eq!(r.out.matches("[y/N]").count(), 1, "{}", r.out);
     assert!(r.out.contains("per file"), "{}", r.out);
 }
+
+/// The same bytes made on both sides at different times (owner decision
+/// 2026-12-03): the terminal's dry run, under a dry run's queue entry,
+/// compares them, so the only question is "Apply this plan?".
+#[test]
+fn the_same_bytes_on_both_sides_are_never_asked_about() {
+    let (bed, home) = synced(&[("both.txt", "v1\n"), ("other.txt", "v1\n")]);
+    testutil::write(&bed.home_hd.join("work/both.txt"), "v2, made twice\n");
+    testutil::next_second();
+    testutil::write(&bed.leaf_hd.join("work/both.txt"), "v2, made twice\n");
+    testutil::write(&bed.home_hd.join("work/other.txt"), "v2 from home\n");
+    let r = cli(&bed, &home, &tty(&bed), vec![answer("y")]);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    assert!(!r.out.contains("File conflict"), "{}", r.out);
+    assert_eq!(r.out.matches("[y/N]").count(), 1, "{}", r.out);
+    assert_eq!(read(&bed.leaf_hd.join("work/other.txt")), "v2 from home\n");
+    assert_eq!(read(&bed.leaf_hd.join("work/both.txt")), "v2, made twice\n");
+}

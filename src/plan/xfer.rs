@@ -132,6 +132,16 @@ impl<'a> Ops<'a> {
         x.target_manifest(&self.env())
     }
 
+    /// Which of `pairs` (home's entry, this leaf's) hold the same bytes on
+    /// both sides; what could not be compared is not in it.
+    pub fn same_bytes(
+        &self,
+        x: &Xfer,
+        pairs: &[(crate::native::Entry, crate::native::Entry)],
+    ) -> std::collections::BTreeSet<String> {
+        x.same_bytes(&self.env(), pairs)
+    }
+
     /// Both sides of `x`'s unit as they are now: (source, target).
     pub fn manifests(&self, x: &Xfer) -> Result<(Manifest, Manifest)> {
         x.manifests(&self.env())

@@ -98,6 +98,7 @@ fn a_baseline_an_older_home_says_nothing_about_is_not_served() {
         plane: Default::default(),
         accept_rollback: &[],
         resolve: &[],
+        skip_files: &[],
     };
     let p = plan(&link, ctx, false, false).unwrap();
     assert_eq!(

@@ -180,6 +180,7 @@ pub fn sync_with(
     let ctx = LeafCtx {
         accept_rollback: &opts.accept_rollback,
         resolve: &opts.resolve,
+        skip_files: &opts.skip_files,
         ..ctx
     };
     let abort = progress.abort().clone();

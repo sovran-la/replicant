@@ -33,6 +33,7 @@ fn go(bed: &Bed, home: &Home, cfg: &LeafConfig, dry: bool) -> Result<Plan> {
             plane: Default::default(),
             accept_rollback: &[],
             resolve: &[],
+            skip_files: &[],
         },
         dry,
         false,

@@ -19,6 +19,10 @@ pub struct LeafCtx<'a> {
     /// The person's answers to conflicts: each unit takes one side's copy
     /// ([`crate::decide::Resolution`]).
     pub resolve: &'a [crate::decide::Resolution],
+    /// The file conflicts the person skipped (rev 25): left as they are,
+    /// and never compared by content, so the plan a sync makes again is
+    /// the one the person answered.
+    pub skip_files: &'a [crate::plan::apply::FileRef],
 }
 
 impl LeafCtx<'_> {

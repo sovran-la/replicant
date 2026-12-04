@@ -20,7 +20,7 @@ rev 21 2026-11-14 (guardrail 1 reads the baseline: a plain push or pull onto a t
 rev 22 2026-11-14 (repo conflicts are answered at the terminal: during an interactive `sync` each conflict that may take an answer (both changed since baseline, or no baseline and both populated, both sides present, no marker or rolled-back push over it) is asked about by itself, take home's copy, take this machine's, or skip. A taken copy is planned again, shown with what it overwrites, and confirmed with the plan; guardrail 1 steps aside for it. What it replaces is kept: on home by the push's backup, on the leaf by a backup of its own under `backup/resolved/<when>/<rel>`, named in the marker so a resume keeps writing into it, swept after 14 days at the next sync. A skipped conflict is left as it is and the rest of the plan goes; the run ends listing it, exit 2. Without a terminal, or with `--yes`, a conflict still blocks the whole sync. Merge is not built. Release 0.4.12).
 rev 23 2026-11-24 (installers: `scripts/install-linux.sh` builds, installs and runs the daemon as a systemd user service; `scripts/install-macos.sh` installs unsigned when the keychain has no signing identity and writes the launchd job on a Mac that has none. Both leave an existing unit or plist as it is. Tested by `scripts/tests/run.sh` against stand-ins. Release 0.4.13).
 rev 24 2026-11-26 (home waits for its `listen` addresses at boot: a bind that fails because no interface holds the address yet (`EADDRNOTAVAIL`) is retried every 250 ms, one wait for the whole list, up to `[daemon] listen_wait_secs` (default 120; 0 is no wait), then fails naming what never appeared. Every address must still bind; every other error fails at once, as before. Release 0.4.14).
-rev 25 2026-12-03 (a loose unit both sides changed is decided per file, not as one conflict ("Loose units per file"). Its baseline keeps both sides' manifests in a sidecar keyed to it, with the files a skip left unresolved, which `status` shows in red. Each path is decided against its own side's entry: changed on one side goes over, changed alike is nothing, modified against deleted keeps the modified copy, and only added or changed differently on both is a file conflict, asked one file at a time at a terminal (take home's copy, take this one's, or skip) and blocking with `--yes` or without one. One unit can now push and pull in one sync: the push half first, under home's marker and push backup when it has anything to push, then the pull half, under a leaf marker that says per file (record version 2, which 0.4.14 refuses rather than resume whole); an interrupted one is decided per file again, where what already moved reads as changed alike. A side's new hash is recorded only if every entry recorded for it is what was read after the transfer; otherwise both are `unresolved` and the next sync decides per file again. A baseline without manifests decides whole once. The design review's twelve findings and the code review's are in the text. Nothing home acts on changes: wire and data versions stay, so a 0.4.15 leaf syncs with a 0.4.14 home and the other way round, a 0.4.14 home only missing a per-file unit's report; the CLI and its daemon speak local wire 8. Release 0.4.15).
+rev 25 2026-12-03 (a loose unit both sides changed is decided per file, not as one conflict ("Loose units per file"). Its baseline keeps both sides' manifests in a sidecar keyed to it, with the files a skip left unresolved, which `status` shows in red. Each path is decided against its own side's entry: changed on one side goes over, changed alike is nothing, modified against deleted keeps the modified copy, and only added or changed differently on both is a file conflict (two regular files of one size and mode are first compared by their bytes, over the pull home already serves, and the same bytes are no conflict: owner decision 2026-12-03, the one place content is read), asked one file at a time at a terminal (take home's copy, take this one's, or skip) and blocking with `--yes` or without one. One unit can now push and pull in one sync: the push half first, under home's marker and push backup when it has anything to push, then the pull half, under a leaf marker that says per file (record version 2, which 0.4.14 refuses rather than resume whole); an interrupted one is decided per file again, where what already moved reads as changed alike. A side's new hash is recorded only if every entry recorded for it is what was read after the transfer; otherwise both are `unresolved` and the next sync decides per file again. A baseline without manifests decides whole once. The design review's twelve findings and the code review's are in the text. Nothing home acts on changes: wire and data versions stay, so a 0.4.15 leaf syncs with a 0.4.14 home and the other way round, a 0.4.14 home only missing a per-file unit's report and refusing the dry run's comparison, so a file is asked about there that a 0.4.15 home settles (home now serves a pull, which only reads, under a dry run's queue entry too); the CLI and its daemon speak local wire 8. Release 0.4.15).
 Captures the design discussion; nothing here is final. Rev 4 added the daemon control plane, FIFO queue + leases,
 quarantine/rollback, journal, dogfood via --as. v0.1's working record is `docs/v0.1-notes.md`,
 `docs/v0.1-review.md` and `docs/v0.1-fixes.md`; where they disagree, the review and fixes win.*
@@ -132,7 +132,10 @@ certificates and pins as the control plane; there is no ssh. Per unit:
   a pull it asks (`Get`) and home sends. Per unit it opens `streams`
   connections (the lower of home's `[daemon] streams` and the leaf's
   `[home] streams`, default 4, at least 1); the existing control link
-  carries `BeginPush`, `Rehash`, `Agree`, `Settle`.
+  carries `BeginPush`, `Rehash`, `Agree`, `Settle`. Home admits a data
+  connection only for the host at the head of its queue: a push under an
+  entry taken for a sync, a pull, which only reads, under any entry, a dry
+  run's too (rev 25: a dry run compares files by their bytes).
 - **Acks and stalls.** Every frame is acked by its receiver, in order, up to
   8 in flight per connection. A side that waits longer than the ack timeout
   (60 s, carried in `Hello`) for an ack or a frame calls the connection dead,
@@ -299,7 +302,9 @@ whole; a loose unit both sides changed is then decided per file (rev 25,
 - **Loose:** the sorted manifest of (path, kind, size, mtime, mode, link
   target).
 
-Same contract everywhere: metadata, not content. A transfer gives each
+Same contract everywhere: metadata, not content. (One exception, rev 25,
+owner decision 2026-12-03: a dry run compares the bytes of a file both
+sides changed into the same size and mode, "Loose units per file".) A transfer gives each
 file its source's mtime to the nanosecond and its mode, and each side compares only against its own baseline, so metadata
 is enough and the hash need not be machine-independent. The one blind spot
 is a same-size rewrite landing in the same nanosecond; it is pinned by a
@@ -644,10 +649,13 @@ with its own baseline entry, the whole entry, so a filesystem that rounds
 mtimes, or a link mode one OS does not keep, never reads as a change (why a
 baseline keeps each side's hash). *Same* across the sides is what the
 transfer compares: the kind, then a file's size, mtime and mode, a link's
-target, a directory's mode. Content is never read. A file that went over is
-the same on both sides by construction, since a transfer carries mtime and
-mode; two machines making the same edit on their own differ in mtime, and
-that is a file conflict, never a silent pick.
+target, a directory's mode. A file that went over is the same on both sides
+by construction, since a transfer carries mtime and mode. Two machines
+making the same edit on their own differ in mtime: by its entries alone
+that is a file conflict, never a silent pick. Content is read for that case
+only (owner decision, 2026-12-03): where the table would ask about two
+regular files of one size and mode, the dry run compares their bytes, and
+the same bytes are no conflict (**The same bytes**, below).
 
 ```
 home same,    leaf same       → nothing
@@ -655,9 +663,50 @@ home changed, leaf same       → home's goes over (written or deleted here)
 home same,    leaf changed    → this leaf's goes over (written or deleted on home)
 both changed, both gone       → nothing
 both changed, the same now    → nothing
+both changed, the same bytes  → nothing (two regular files, one size and mode; owner decision 2026-12-03)
 both changed, one gone        → the modified copy is kept: it goes to the side that deleted it
 both changed, differently     → file conflict (both added, or both changed)
 ```
+
+**The same bytes** (owner decision, 2026-12-03). The same bytes on both
+sides with other mtimes is common (a checkout, a build's output, one
+download on both machines), and asking about each is the noise per-file
+deciding exists to remove. So a would-be file conflict whose entries are
+both regular files of equal size and equal mode, that the person has
+neither answered nor skipped, is compared before it is asked about; nothing
+else reads content. Home's copy is read as a pull reads it: one data
+connection said hello on as a pull, a `Get` per batch of small files or per
+large file, home's batch or start, chunks and end, each acked, then `Done`.
+No request, frame or version is new. It is compared as it arrives with
+this leaf's copy, a chunk at a time, and nothing is written. A dry run
+compares at most 1 GiB per unit, in path order (a pair past that is asked
+about), and every plan compares again: the terminal's dry run, the sync's
+own plan.
+
+Equal only if every check holds: home sent the entry its manifest showed
+(a file home changed since is not; one it sees change while it sends is
+discarded); this leaf's file is its manifest's entry when opened, and,
+once read, both the open file and the file at its path still are; every
+byte agrees. Anything else (a refused or broken connection, a file
+unreadable on either side, a change since the manifest or while it was
+read) leaves the file a file conflict, asked as before; the sync never
+fails for it. Equal bytes settle the path as alike: no question, nothing
+moves, and the baseline records each side's own entry as it was compared,
+so the mtime difference never reads as a change and a later change on one
+side goes over as any does. If either side changed after it was compared,
+the recorded entry is not what that side holds, the record is not exact,
+both hashes are `unresolved` (R0-01), and the change is decided next time.
+
+Apply does not read again: the sync's own plan carries what it compared,
+and apply holds a pair the same only while both entries are exactly the
+ones compared. One that is not is a file conflict again, which the plan
+did not show, so nothing of the unit is written. A file the person answered
+or skipped is never compared, so the plan a sync makes again is the one the
+person answered. That matters against a 0.4.14 home, which refuses a pull
+under a dry run's queue entry: the terminal's dry run asks, and the sync's
+own plan (under a sync's entry, which 0.4.14 serves) must not settle what
+the person was asked about. `--yes` plans once under a sync's entry, so it
+settles the same bytes against either home.
 
 Directories, links and modes are entries like files: an empty directory is
 created and deleted as a file is, a mode-only change goes over (resent
@@ -830,7 +879,10 @@ Home serves `Manifest` (wire 5), takes push and pull lists of any length
 home and the other way round, and the release is a compatible feature,
 0.4.15. A 0.4.14 home cannot read a `Report` naming the new decision: the
 leaf says home did not journal it and the fleet view misses that report,
-as with 0.4.12's `resolved`. The CLI and its daemon speak local wire 8
+as with 0.4.12's `resolved`. A 0.4.14 home refuses a pull under a dry
+run's queue entry, so against one the terminal asks about a file a 0.4.15
+home would settle by its bytes; `--yes`, under a sync's entry, settles it
+against either. The CLI and its daemon speak local wire 8
 (plans, answers): one machine, one install, restart the daemon. A leaf
 downgraded to 0.4.14 reads the hashes (an `unresolved` one is a whole
 conflict to it), ignores the sidecars, and refuses a per-file marker by its

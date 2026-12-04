@@ -160,3 +160,6 @@ mod backups;
 
 #[path = "apply_files_late_tests.rs"]
 mod late;
+
+#[path = "apply_files_same_tests.rs"]
+mod same;
