@@ -27,8 +27,9 @@ use std::fs::File;
 use std::io::Read;
 
 /// Bytes a unit's decision compares, at most: a would-be conflict past
-/// them is asked about. Each plan compares again (the CLI's dry run, the
-/// sync's own plan), under home's queue lease.
+/// them is asked about. Only one plan per sync compares (the terminal's
+/// first dry run, or `--yes`'s one plan), under home's queue lease; the
+/// plans after it carry what it found (`plan::diff_same`, review R3-02).
 pub const COMPARE_BYTES: u64 = 1 << 30;
 
 /// This leaf's copy of one file, read alongside home's.

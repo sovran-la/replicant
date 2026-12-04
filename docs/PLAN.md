@@ -20,7 +20,7 @@ rev 21 2026-11-14 (guardrail 1 reads the baseline: a plain push or pull onto a t
 rev 22 2026-11-14 (repo conflicts are answered at the terminal: during an interactive `sync` each conflict that may take an answer (both changed since baseline, or no baseline and both populated, both sides present, no marker or rolled-back push over it) is asked about by itself, take home's copy, take this machine's, or skip. A taken copy is planned again, shown with what it overwrites, and confirmed with the plan; guardrail 1 steps aside for it. What it replaces is kept: on home by the push's backup, on the leaf by a backup of its own under `backup/resolved/<when>/<rel>`, named in the marker so a resume keeps writing into it, swept after 14 days at the next sync. A skipped conflict is left as it is and the rest of the plan goes; the run ends listing it, exit 2. Without a terminal, or with `--yes`, a conflict still blocks the whole sync. Merge is not built. Release 0.4.12).
 rev 23 2026-11-24 (installers: `scripts/install-linux.sh` builds, installs and runs the daemon as a systemd user service; `scripts/install-macos.sh` installs unsigned when the keychain has no signing identity and writes the launchd job on a Mac that has none. Both leave an existing unit or plist as it is. Tested by `scripts/tests/run.sh` against stand-ins. Release 0.4.13).
 rev 24 2026-11-26 (home waits for its `listen` addresses at boot: a bind that fails because no interface holds the address yet (`EADDRNOTAVAIL`) is retried every 250 ms, one wait for the whole list, up to `[daemon] listen_wait_secs` (default 120; 0 is no wait), then fails naming what never appeared. Every address must still bind; every other error fails at once, as before. Release 0.4.14).
-rev 25 2026-12-03 (a loose unit both sides changed is decided per file, not as one conflict ("Loose units per file"). Its baseline keeps both sides' manifests in a sidecar keyed to it, with the files a skip left unresolved, which `status` shows in red. Each path is decided against its own side's entry: changed on one side goes over, changed alike is nothing, modified against deleted keeps the modified copy, and only added or changed differently on both is a file conflict (two regular files of one size and mode are first compared by their bytes, over the pull home already serves, and the same bytes are no conflict: owner decision 2026-12-03, the one place content is read), asked one file at a time at a terminal (take home's copy, take this one's, or skip) and blocking with `--yes` or without one. One unit can now push and pull in one sync: the push half first, under home's marker and push backup when it has anything to push, then the pull half, under a leaf marker that says per file (record version 2, which 0.4.14 refuses rather than resume whole); an interrupted one is decided per file again, where what already moved reads as changed alike. A side's new hash is recorded only if every entry recorded for it is what was read after the transfer; otherwise both are `unresolved` and the next sync decides per file again. A baseline without manifests decides whole once. The design review's twelve findings and the code review's are in the text. Nothing home acts on changes: wire and data versions stay, so a 0.4.15 leaf syncs with a 0.4.14 home and the other way round, a 0.4.14 home only missing a per-file unit's report and refusing the dry run's comparison, so a file is asked about there that a 0.4.15 home settles (home now serves a pull, which only reads, under a dry run's queue entry too); the CLI and its daemon speak local wire 8. Release 0.4.15).
+rev 25 2026-12-03 (a loose unit both sides changed is decided per file, not as one conflict ("Loose units per file"). Its baseline keeps both sides' manifests in a sidecar keyed to it, with the files a skip left unresolved, which `status` shows in red. Each path is decided against its own side's entry: changed on one side goes over, changed alike is nothing, modified against deleted keeps the modified copy, and only added or changed differently on both is a file conflict (two regular files of one size and mode are first compared by their bytes, over the pull home already serves, and the same bytes are no conflict: owner decision 2026-12-03, the one place content is read), asked one file at a time at a terminal (take home's copy, take this one's, or skip) and blocking with `--yes` or without one. One unit can now push and pull in one sync: the push half first, under home's marker and push backup when it has anything to push, then the pull half, under a leaf marker that says per file (record version 2, which 0.4.14 refuses rather than resume whole); an interrupted one is decided per file again, where what already moved reads as changed alike. A side's new hash is recorded only if every entry recorded for it is what was read after the transfer; otherwise both are `unresolved` and the next sync decides per file again. A baseline without manifests decides whole once. The design review's twelve findings, the code review's and the exit review's are in the text. Nothing home acts on changes: wire and data versions stay, so a 0.4.15 leaf syncs with a 0.4.14 home and the other way round, a 0.4.14 home only missing a per-file unit's report and refusing the dry run's comparison, so a file is asked about there that a 0.4.15 home settles (home now serves a pull, which only reads, under a dry run's queue entry too); the CLI and its daemon speak local wire 8. Release 0.4.15).
 Captures the design discussion; nothing here is final. Rev 4 added the daemon control plane, FIFO queue + leases,
 quarantine/rollback, journal, dogfood via --as. v0.1's working record is `docs/v0.1-notes.md`,
 `docs/v0.1-review.md` and `docs/v0.1-fixes.md`; where they disagree, the review and fixes win.*
@@ -575,10 +575,16 @@ and the decision is manual.
   as it backs up every push; taking home's is a pull, which the leaf backs
   up under `backup/resolved/<when>/<rel>` beside its state (the marker
   names that run, so a resume keeps writing into it; the next sync sweeps
-  runs older than 14 days that no marker names). The answers are planned
-  again and the resolved units shown with what they overwrite before the
-  deletions and "Apply this plan?" are asked; the daemon applies only that
-  plan, and refuses an answer that no longer names an open conflict.
+  runs older than 14 days that no marker names). A take of home's copy
+  under a marker already open that names no run (an interrupted per-file
+  sync's, taken whole, rev 25) puts that marker again naming the new run
+  before the transfer (review EXB-01). The answers are planned again and
+  the resolved units shown with what they overwrite, then every other unit
+  whose plan is not the one shown first (its decision, refusals, change
+  lists or deletions; review EXA-04, since the plan confirmed is the new
+  one), before the deletions and "Apply this plan?" are asked; units that
+  plan alike are not shown twice. The daemon applies only that plan, and
+  refuses an answer that no longer names an open conflict.
 
 - **Non-git paths conflict per file**, grouped by directory with
   "apply to all in this dir":
@@ -768,8 +774,9 @@ Which? [1/2/s]
 
 A directory shows as `directory`, a link as `link → <target>`. The answers
 ride `DryRun` and `SyncOpts` as rev 22's do, naming the file; the plan is
-made again and its halves shown with what they overwrite, then the
-deletions and "Apply this plan?" are asked. Skip leaves that file as it is
+made again and its halves shown with what they overwrite, with every other
+unit that plan changes (review EXA-04), then the deletions and "Apply this
+plan?" are asked. Skip leaves that file as it is
 on both sides while the rest of the unit and the plan go, and the run ends
 listing `<unit>/<path>` in red, exit 2. Without a terminal, or with
 `--yes`, an open file conflict blocks the whole sync, as a conflict does.
@@ -824,7 +831,10 @@ An error once both halves ran (step 5's `Rehash` or manifest read, `Agree`,
 even when the `Settle` that would have reported it is what failed; its
 resume opens a run of its own, which moves nothing and is reported empty
 (review R1B-02). A whole push that fails after its transfer still leaves its
-run unreported, as before.
+run unreported, as before. While the halves run, the unit's live counters
+run over both as one: each half's counts after the half before it, against
+both halves' totals, so they only rise and end at the unit's totals, as a
+whole transfer's do (review EXB-04).
 
 The new baseline records, per path and side: where the sides ended the
 same, each side's entry now; where a half sent the path, the entry it was

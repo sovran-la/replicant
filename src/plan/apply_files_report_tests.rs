@@ -106,3 +106,111 @@ fn a_whole_take_of_homes_copy_ends_the_push_halfs_marker_on_home() {
     assert_eq!(read(&leaf_file(&bed, "quiet.txt")), "q2, edited on home\n");
     settled(&bed, &home);
 }
+
+/// The per-file sync of `two_ways` stopped after its push half, its
+/// manifests lost since: the leaf's marker is per file and names no backup,
+/// and the unit is the whole conflict, resolvable (rev 25).
+fn stopped_and_whole() -> (Bed, Home) {
+    let (bed, home) = two_ways();
+    {
+        let link = Faulty::new(inner(&bed, &home), Fault::CutAfter(1, 0)).at("work");
+        let r = sync_over(&bed, &link, &SyncOpts::default());
+        assert!(matches!(r.outcome, Outcome::Interrupted { .. }), "{r:#?}");
+    }
+    let m = leaf_markers(&bed);
+    assert!(
+        m.len() == 1 && m[0].per_file && m[0].backup.is_none(),
+        "{m:#?}"
+    );
+    std::fs::remove_dir_all(bed.leaf_dirs.state().join("baseline-files")).unwrap();
+    assert!(work(&plan_of(&bed, &home, true)).resolvable);
+    (bed, home)
+}
+
+fn take_home() -> SyncOpts {
+    SyncOpts {
+        resolve: vec![Resolution {
+            rel: "work".into(),
+            take: Take::Home,
+            path: None,
+        }],
+        ..Default::default()
+    }
+}
+
+/// A link to home on which `failing` requests for `work` fail.
+fn failing<'a>(bed: &Bed, home: &'a Home, failing: &'static [&'static str]) -> Faulty<'a> {
+    Faulty::new(inner(bed, home), Fault::None).on_call(Box::new(move |r, _| {
+        let name = match r {
+            HomeRequest::Agree { rel, .. } if rel == "work" => "agree",
+            HomeRequest::BeginPush { rel, .. } if rel == "work" => "begin-push",
+            HomeRequest::Settle { rel, .. } if rel == "work" => "settle",
+            _ => return Ok(()),
+        };
+        match failing.contains(&name) {
+            true => Err(crate::Error::Remote("injected: home went away".into())),
+            false => Ok(()),
+        }
+    }))
+}
+
+/// Review EXB-01: taking home's copy whole under an open per-file marker
+/// that names no backup keeps the leaf's copies in a new run. When `Agree`
+/// then fails, the marker names that run, so the next take writes into it
+/// and the sweep spares it.
+#[test]
+fn a_whole_take_under_a_per_file_marker_names_its_backup_run() {
+    let (bed, home) = stopped_and_whole();
+    let r = sync_over(&bed, &failing(&bed, &home, &["agree"]), &take_home());
+    assert!(matches!(r.outcome, Outcome::Failed { .. }), "{r:#?}");
+    let m = leaf_markers(&bed);
+    assert_eq!(m.len(), 1, "{m:#?}");
+    assert!(m[0].per_file, "still the per-file sync's marker: {m:#?}");
+    let dir = m[0].backup.clone().expect("the marker names the run");
+    assert!(
+        dir.starts_with(bed.leaf_dirs.backup().join("resolved")),
+        "{dir:?}"
+    );
+    assert_eq!(read(&dir.join("pulled.txt")), "v1\n", "the leaf's copy");
+    let r = sync_with(&bed, &home, &take_home()).unwrap();
+    assert_eq!(r.outcome, Outcome::Done, "{r:#?}");
+    assert_eq!(r.applied[0].backup.as_ref(), Some(&dir), "written into it");
+    let runs = std::fs::read_dir(bed.leaf_dirs.backup().join("resolved")).unwrap();
+    assert_eq!(runs.count(), 1, "no second run");
+    assert_eq!(read(&dir.join("pulled.txt")), "v1\n", "still kept");
+    assert!(leaf_markers(&bed).is_empty(), "{:#?}", leaf_markers(&bed));
+    assert!(home_markers(&bed).is_empty(), "{:#?}", home_markers(&bed));
+    settled(&bed, &home);
+}
+
+/// Review EXB-02: a whole take of home's copy that replaces a per-file sync
+/// keeps the leaf's per-file marker until home settled the take. When home's
+/// `BeginPush` or `Settle` fails, the marker stays and the next sync resumes
+/// per file, never a whole push over what home changes meanwhile.
+#[test]
+fn a_whole_take_whose_settle_fails_keeps_the_per_file_marker() {
+    for fails in [&["begin-push"][..], &["settle"]] {
+        let (bed, home) = stopped_and_whole();
+        let r = sync_over(&bed, &failing(&bed, &home, fails), &take_home());
+        assert!(
+            matches!(r.outcome, Outcome::Failed { .. }),
+            "{fails:?}: {r:#?}"
+        );
+        let m = leaf_markers(&bed);
+        assert!(m.len() == 1 && m[0].per_file, "{fails:?}: {m:#?}");
+        testutil::next_second();
+        testutil::write(&home_file(&bed, "quiet.txt"), "q2, edited on home\n");
+        let p = plan_of(&bed, &home, true);
+        let d = &work(&p).decision;
+        assert!(
+            matches!(d, Decision::PerFile { resumed: true, .. }),
+            "{fails:?}: per file, not a whole push: {d:#?}"
+        );
+        assert_eq!(yes(&bed, &home).outcome, Outcome::Done, "{fails:?}");
+        assert_eq!(read(&home_file(&bed, "quiet.txt")), "q2, edited on home\n");
+        assert_eq!(read(&leaf_file(&bed, "quiet.txt")), "q2, edited on home\n");
+        assert!(leaf_markers(&bed).is_empty(), "{fails:?}");
+        assert!(home_markers(&bed).is_empty(), "{fails:?}");
+        settled(&bed, &home);
+    }
+}

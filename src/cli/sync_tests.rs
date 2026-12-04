@@ -22,7 +22,18 @@ struct Run {
 
 /// Run the CLI's `sync` against `bed`, answering with `lines`.
 fn cli(bed: &Bed, home: &Home, a: &Args, lines: Vec<std::io::Result<String>>) -> Run {
-    let sent = RefCell::new(Vec::new());
+    cli_with(bed, home, a, lines, &|_| {})
+}
+
+/// [`cli`], calling `before` with each dry run's index as it is asked for.
+fn cli_with(
+    bed: &Bed,
+    home: &Home,
+    a: &Args,
+    lines: Vec<std::io::Result<String>>,
+    before: &dyn Fn(usize),
+) -> Run {
+    let (sent, dry_runs) = (RefCell::new(Vec::new()), std::cell::Cell::new(0));
     let cfg = bed.leaf_cfg();
     let state = bed.leaf_dirs.state();
     let link = InProcess {
@@ -59,6 +70,7 @@ fn cli(bed: &Bed, home: &Home, a: &Args, lines: Vec<std::io::Result<String>>) ->
                 }
                 line.push_str(&sames(&skip_files, same.as_deref()));
                 sent.borrow_mut().push(line);
+                before(dry_runs.replace(dry_runs.get() + 1));
                 // As the leaf daemon does.
                 let ctx = LeafCtx {
                     accept_rollback: &accept_rollback,

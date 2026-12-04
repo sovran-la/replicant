@@ -234,3 +234,48 @@ fn the_same_bytes_on_both_sides_are_never_asked_about() {
     assert_eq!(read(&bed.leaf_hd.join("work/other.txt")), "v2 from home\n");
     assert_eq!(read(&bed.leaf_hd.join("work/both.txt")), "v2, made twice\n");
 }
+
+/// Review EXA-04 (D5): after the answers, every unit the plan of the answers
+/// changes is shown again before "Apply this plan?", not only the answered
+/// ones. Home deletes `extra.txt` from repo `r` while the person answers:
+/// `r`'s pull and its deletion are shown before the question. Repo `q`,
+/// pulled the same in both plans, is not shown twice.
+#[test]
+fn a_unit_the_plan_of_the_answers_changes_is_shown_before_apply_this_plan() {
+    let (bed, home) = conflicted();
+    for r in ["q", "r"] {
+        let dir = bed.home_hd.join("work").join(r);
+        testutil::repo(&dir);
+        testutil::write(&dir.join("extra.txt"), "extra\n");
+        testutil::git(&dir, &["add", "extra.txt"]);
+        testutil::git(&dir, &["commit", "-qm", "extra"]);
+    }
+    let yes = cli(&bed, &home, &tty(&bed), vec![answer("2"), answer("y")]);
+    assert_eq!(yes.code, 0, "{}{}", yes.out, yes.err);
+    testutil::next_second();
+    testutil::write(&bed.home_hd.join("work/q/README"), "q, edited on home\n");
+    testutil::git(&bed.home_hd.join("work/q"), &["commit", "-qam", "q"]);
+    testutil::write(&bed.home_hd.join("work/both.txt"), "home's v3\n");
+    testutil::write(
+        &bed.leaf_hd.join("work/both.txt"),
+        "the leaf's v3, longer\n",
+    );
+    let r_dir = bed.home_hd.join("work/r");
+    let between = |n: usize| {
+        if n == 1 {
+            testutil::git(&r_dir, &["rm", "-q", "extra.txt"]);
+            testutil::git(&r_dir, &["commit", "-qm", "gone"]);
+        }
+    };
+    let lines = vec![answer("1"), answer("y")];
+    let r = cli_with(&bed, &home, &tty(&bed), lines, &between);
+    assert_eq!(r.code, 0, "{}{}", r.out, r.err);
+    let resolved = r.out.find("resolved:").expect("planned again");
+    let confirm = r.out.find("Apply this plan?").expect("asked");
+    let again = &r.out[resolved..confirm];
+    assert!(again.contains("work/r"), "r shown again: {}", r.out);
+    assert!(again.contains("- extra.txt"), "its deletion: {}", r.out);
+    assert!(!again.contains("work/q"), "q unchanged, once: {}", r.out);
+    assert!(r.out[..resolved].contains("work/q"), "{}", r.out);
+    assert!(!bed.leaf_hd.join("work/r/extra.txt").exists());
+}

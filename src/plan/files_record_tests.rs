@@ -136,3 +136,35 @@ fn alike_links_keep_each_sides_mode() {
     assert_eq!(r.sides.leaf, leaf.entries);
     assert!(r.exact && r.missed.is_empty());
 }
+
+/// Review EXB-03: a path a half deleted has landed only if it is gone, or
+/// is a directory the receiver kept; a file, or a link, left there has not.
+#[test]
+fn a_deleted_file_still_there_has_not_landed() {
+    assert!(landed(None, None));
+    assert!(landed(None, Some(&d("dir"))));
+    assert!(!landed(None, Some(&f("x", 1, 1))));
+    assert!(!landed(None, Some(&ln("l", "t", 0o777))));
+    // The push half deleted `x`, and `x` is back on home before the re-read:
+    // missed, so the unit stops rather than record a file the leaf lacks.
+    let base = sides(vec![f("x", 1, 1)], vec![f("x", 1, 1)]);
+    let leaf = man(vec![]);
+    let home0 = man(vec![f("x", 1, 1)]);
+    let (want, h) = pushed(&base, &home0, &leaf, &["x"]);
+    let empty = half(leaf.clone(), &leaf, vec![]);
+    let halves = (
+        Half {
+            changes: &h.changes,
+            want: &want,
+        },
+        Half {
+            changes: &empty.changes,
+            want: &leaf,
+        },
+    );
+    let back = man(vec![f("x", 2, 2)]);
+    let r = record(&base, &back, &leaf, Some(halves), vec![], &[]);
+    assert_eq!(r.missed, vec!["x".to_string()]);
+    let r = record(&base, &leaf, &leaf, Some(halves), vec![], &[]);
+    assert!(r.missed.is_empty() && r.exact, "gone: landed: {r:?}");
+}

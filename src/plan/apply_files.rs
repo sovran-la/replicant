@@ -26,6 +26,7 @@ use crate::baseline::{self, Baseline};
 use crate::baseline_files::Sides;
 use crate::daemon::wire::{HomeReply, HomeRequest};
 use crate::marker::{self, Direction, Marker, PER_FILE_VERSION};
+use crate::native::transfer::Counts;
 use crate::plan::diff::{summarize, target_moved};
 use crate::plan::diff_files::{self, Decided, PlannedFiles};
 use crate::plan::lease::Watch;
@@ -151,8 +152,18 @@ pub(super) fn apply(
         stopped: false,
         verified: None,
     };
+    let pulls = !(d.pull.changes.is_empty() && d.pull.temps.is_empty());
+    let sent = |runs: bool, half: &crate::native::transfer::Diffed| match runs {
+        true => half.changes.totals(),
+        false => (0, 0),
+    };
+    let (push_n, pull_n) = (sent(fenced, &d.push), sent(pulls, &d.pull));
+    let all = (push_n.0 + pull_n.0, push_n.1 + pull_n.1);
+    let push_counts = counting(ops, (0, 0), all);
     let pushed = match fenced {
-        true => ops.apply_half(&f.push.xfer, &d.push),
+        true => ops
+            .with_progress(&push_counts)
+            .apply_half(&f.push.xfer, &d.push),
         false => none.clone(),
     };
     let push_changes = summarize(&pushed.itemized).changes;
@@ -168,9 +179,10 @@ pub(super) fn apply(
         keep_only: taken,
         ..f.pull.xfer.clone()
     };
-    let pulled = match d.pull.changes.is_empty() && d.pull.temps.is_empty() {
-        true => none,
-        false => ops.apply_half(&pull_x, &d.pull),
+    let pull_counts = counting(ops, push_n, all);
+    let pulled = match pulls {
+        false => none,
+        true => ops.with_progress(&pull_counts).apply_half(&pull_x, &d.pull),
     };
     let pull_changes = summarize(&pulled.itemized).changes;
     let both = (fenced.then_some(&push_changes[..]), Some(&pull_changes[..]));
@@ -195,5 +207,24 @@ pub(super) fn apply(
         }
         Ok(stopped) => Ok(stopped),
         Err(e) => Ok(interrupted(ops, u, &e.to_string(), both.0, both.1)),
+    }
+}
+
+/// The unit's live counters over both halves (review EXB-04): a half's
+/// counts after the `before` of the halves ahead of it, against both
+/// halves' totals `all`, so they only rise and end at the unit's totals, as
+/// a whole transfer's do.
+fn counting<'o>(
+    ops: &'o Ops<'o>,
+    before: (u64, u64),
+    all: (u64, u64),
+) -> impl Fn(Counts) + Sync + 'o {
+    move |c: Counts| {
+        (ops.progress)(Counts {
+            files_done: before.0 + c.files_done,
+            files_total: all.0,
+            bytes_done: before.1 + c.bytes_done,
+            bytes_total: all.1,
+        })
     }
 }

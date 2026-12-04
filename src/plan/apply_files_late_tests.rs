@@ -216,3 +216,32 @@ fn a_home_edit_after_a_whole_push_was_verified_is_never_pushed_over() {
         "v3, home's edit after it was sent\n"
     );
 }
+
+/// Review EXB-03: a file the push half deleted is back on home before home
+/// hashes the unit again. It is not what was sent: the unit stops
+/// interrupted, and the resume decides it per file, so the file is never
+/// recorded on home alone, left where no later sync moves it.
+#[test]
+fn a_file_the_push_half_deleted_back_on_home_stops_the_unit() {
+    let (bed, home) = synced(super::resume::FILES);
+    std::fs::remove_file(leaf_file(&bed, "pushed.txt")).unwrap();
+    testutil::write(&home_file(&bed, "pulled.txt"), "v2 from home\n");
+    let link = editing_home_at_rehash(&bed, &home, home_file(&bed, "pushed.txt"));
+    let r = sync_over(&bed, &link, &SyncOpts::default());
+    match &r.outcome {
+        Outcome::Interrupted { why, .. } => {
+            assert!(why.contains("1 paths are not what was sent"), "{why}");
+            assert!(why.ends_with("pushed.txt"), "{why}");
+        }
+        o => panic!("{o:#?}"),
+    }
+    assert_eq!(leaf_markers(&bed).len(), 1);
+    let p = plan_of(&bed, &home, true);
+    let w = work(&p);
+    assert!(
+        matches!(&w.decision, Decision::PerFile { resumed: true, .. }),
+        "{w:#?}"
+    );
+    assert!(home_file(&bed, "pushed.txt").exists());
+    assert!(!leaf_file(&bed, "pushed.txt").exists());
+}

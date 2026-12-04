@@ -168,7 +168,10 @@ pub fn decide_files_with(
             _ => false,
         };
         if replaces_dir {
-            out.kept.retain(|k| k != p);
+            // Only the modified-against-deleted row keeps a path, and it
+            // has one side absent; a replaced directory has both present
+            // (review EXA-03).
+            debug_assert!(!out.kept.iter().any(|k| k == p), "{p} kept");
             row = Row::Conflict;
         }
         if row == Row::Conflict {

@@ -90,6 +90,11 @@ impl<'a> Ops<'a> {
         }
     }
 
+    /// These ops, reporting the counts to `progress` instead.
+    pub fn with_progress<'b>(&'b self, progress: &'b (dyn Fn(Counts) + Sync)) -> Ops<'b> {
+        Ops { progress, ..*self }
+    }
+
     fn env(&self) -> Env<'_> {
         Env {
             link: self.link,

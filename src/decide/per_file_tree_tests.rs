@@ -47,6 +47,32 @@ fn a_kind_change_over_paths_gone_on_both_goes_over() {
     assert_eq!(out.push, set(&["d"]));
 }
 
+/// Review EXA-01: only what the other side added or modified under a
+/// replaced directory holds it. The leaf made `d` a file; home left `d/x` as
+/// it was (and edited `y`): one side's change, no question.
+#[test]
+fn a_kind_change_over_an_unchanged_child_goes_over() {
+    let base = vec![d("d"), f("d/x", 1, 10), f("y", 1, 10)];
+    let home = vec![d("d"), f("d/x", 1, 10), f("y", 2, 20)];
+    let leaf = vec![f("d", 5, 30), f("y", 1, 10)];
+    let out = run(base, home, leaf);
+    assert!(out.conflicts.is_empty(), "{out:?}");
+    assert_eq!(out.push, set(&["d", "d/x"]));
+    assert_eq!(out.pull, set(&["y"]));
+}
+
+/// The mirror: home made `d` a file; the leaf left `d/x` as it was.
+#[test]
+fn homes_kind_change_over_an_unchanged_child_goes_over() {
+    let base = vec![d("d"), f("d/x", 1, 10), f("y", 1, 10)];
+    let home = vec![f("d", 5, 30), f("y", 1, 10)];
+    let leaf = vec![d("d"), f("d/x", 1, 10), f("y", 2, 20)];
+    let out = run(base, home, leaf);
+    assert!(out.conflicts.is_empty(), "{out:?}");
+    assert_eq!(out.pull, set(&["d", "d/x"]));
+    assert_eq!(out.push, set(&["y"]));
+}
+
 #[test]
 fn kinds_differing_on_both_hold_the_subtree() {
     let base = vec![f("d", 1, 10)];

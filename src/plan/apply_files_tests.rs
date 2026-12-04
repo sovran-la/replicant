@@ -163,3 +163,6 @@ mod late;
 
 #[path = "apply_files_same_tests.rs"]
 mod same;
+
+#[path = "apply_files_progress_tests.rs"]
+mod progress;

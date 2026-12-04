@@ -11,7 +11,8 @@
 //! A conflict a person may resolve is asked about first, by itself
 //! ([`conflicts`]): take one side's copy, or skip it. Answers that take a
 //! copy are planned again, and the units they resolve shown with what they
-//! will overwrite, before the deletions and the plan are asked about; a
+//! will overwrite, with every other unit that plan changes ([`again`]),
+//! before the deletions and the plan are asked about; a
 //! skipped conflict is left as it is, the rest goes on, and the run ends
 //! with it listed, exit 2.
 //!
@@ -42,6 +43,8 @@ use conflicts::Answers;
 #[path = "sync_blockers.rs"]
 mod blockers;
 use blockers::{applies, blockers};
+#[path = "sync_again.rs"]
+mod again;
 #[path = "sync_show.rs"]
 mod output;
 use output::show;
@@ -131,11 +134,10 @@ pub fn run(a: &Args, t: &mut Term<'_>, call: Call<'_>) -> Result<i32> {
     let p = match answers.resolve.is_empty() {
         true => p,
         false => {
-            let p = plan(a, call, Some((&answers, &p)))?;
-            writeln!(t.out, "resolved:")?;
-            for u in p.units.iter().filter(|u| answers.takes(&u.rel)) {
-                write!(t.out, "{}", render::unit(&p, u, a.verbose, t.style))?;
-            }
+            let first = p;
+            let p = plan(a, call, Some((&answers, &first)))?;
+            let again = again::shown(&first, &p, &answers, a.verbose, t.style);
+            write!(t.out, "{again}")?;
             if blockers(&p, &a.confirm_delete, &a.home_dir, &answers, true) {
                 write!(t.out, "{}", render::plan(&p, a.verbose, t.style))?;
                 writeln!(t.out, "{}", t.style.red("blocked; nothing written"))?;

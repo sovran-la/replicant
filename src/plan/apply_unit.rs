@@ -118,11 +118,14 @@ fn transfer(
     match direction {
         Direction::Pull => {
             // A resumed pull keeps the marker it is resuming, and with it
-            // the backup run a resolved pull began.
+            // the backup run a resolved pull began. An open marker that
+            // names no run (an interrupted per-file sync's, taken whole)
+            // names the one this pull begins: a resume keeps writing into
+            // it, and the sweep spares it (review EXB-01).
             let open = markers.get::<Marker>(&u.rel)?;
             backup = leaf_backup(ctx, u, open.as_ref())?;
-            if open.is_none() {
-                markers.put(&Marker {
+            let mine = match open {
+                None => Some(Marker {
                     version: RECORD_VERSION,
                     rel: u.rel.clone(),
                     direction: Direction::Pull,
@@ -132,7 +135,15 @@ fn transfer(
                     push: None,
                     backup: backup.clone(),
                     per_file: false,
-                })?;
+                }),
+                Some(m) if m.backup.is_none() && backup.is_some() => Some(Marker {
+                    backup: backup.clone(),
+                    ..m
+                }),
+                Some(_) => None,
+            };
+            if let Some(m) = mine {
+                markers.put(&m)?;
             }
         }
         Direction::Push => {
