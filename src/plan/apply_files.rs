@@ -198,7 +198,8 @@ pub(super) fn apply(
         pulled: &pulled,
         push,
         fenced,
-        backup,
+        // Reported only when this pull kept something there (review E2B-05).
+        backup: pull_x.backup.clone(),
     };
     match finish(ops, watch, p, u, f, resumed, started, halves) {
         Ok(Done::Ran(a)) => {

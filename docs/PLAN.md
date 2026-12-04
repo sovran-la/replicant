@@ -20,7 +20,7 @@ rev 21 2026-11-14 (guardrail 1 reads the baseline: a plain push or pull onto a t
 rev 22 2026-11-14 (repo conflicts are answered at the terminal: during an interactive `sync` each conflict that may take an answer (both changed since baseline, or no baseline and both populated, both sides present, no marker or rolled-back push over it) is asked about by itself, take home's copy, take this machine's, or skip. A taken copy is planned again, shown with what it overwrites, and confirmed with the plan; guardrail 1 steps aside for it. What it replaces is kept: on home by the push's backup, on the leaf by a backup of its own under `backup/resolved/<when>/<rel>`, named in the marker so a resume keeps writing into it, swept after 14 days at the next sync. A skipped conflict is left as it is and the rest of the plan goes; the run ends listing it, exit 2. Without a terminal, or with `--yes`, a conflict still blocks the whole sync. Merge is not built. Release 0.4.12).
 rev 23 2026-11-24 (installers: `scripts/install-linux.sh` builds, installs and runs the daemon as a systemd user service; `scripts/install-macos.sh` installs unsigned when the keychain has no signing identity and writes the launchd job on a Mac that has none. Both leave an existing unit or plist as it is. Tested by `scripts/tests/run.sh` against stand-ins. Release 0.4.13).
 rev 24 2026-11-26 (home waits for its `listen` addresses at boot: a bind that fails because no interface holds the address yet (`EADDRNOTAVAIL`) is retried every 250 ms, one wait for the whole list, up to `[daemon] listen_wait_secs` (default 120; 0 is no wait), then fails naming what never appeared. Every address must still bind; every other error fails at once, as before. Release 0.4.14).
-rev 25 2026-12-03 (a loose unit both sides changed is decided per file, not as one conflict ("Loose units per file"). Its baseline keeps both sides' manifests in a sidecar keyed to it, with the files a skip left unresolved, which `status` shows in red. Each path is decided against its own side's entry: changed on one side goes over, changed alike is nothing, modified against deleted keeps the modified copy, and only added or changed differently on both is a file conflict (two regular files of one size and mode are first compared by their bytes, over the pull home already serves, and the same bytes are no conflict: owner decision 2026-12-03, the one place content is read), asked one file at a time at a terminal (take home's copy, take this one's, or skip) and blocking with `--yes` or without one. One unit can now push and pull in one sync: the push half first, under home's marker and push backup when it has anything to push, then the pull half, under a leaf marker that says per file (record version 2, which 0.4.14 refuses rather than resume whole); an interrupted one is decided per file again, where what already moved reads as changed alike. A side's new hash is recorded only if every entry recorded for it is what was read after the transfer; otherwise both are `unresolved` and the next sync decides per file again. A baseline without manifests decides whole once. The design review's twelve findings, the code review's and the exit review's are in the text. Nothing home acts on changes: wire and data versions stay, so a 0.4.15 leaf syncs with a 0.4.14 home and the other way round, a 0.4.14 home only missing a per-file unit's report and refusing the dry run's comparison, so a file is asked about there that a 0.4.15 home settles (home now serves a pull, which only reads, under a dry run's queue entry too); the CLI and its daemon speak local wire 8. Release 0.4.15).
+rev 25 2026-12-03 (a loose unit both sides changed is decided per file, not as one conflict ("Loose units per file"). Its baseline keeps both sides' manifests in a sidecar keyed to it, with the files a skip left unresolved, which `status` shows in red. Each path is decided against its own side's entry: changed on one side goes over, changed alike is nothing, modified against deleted keeps the modified copy, and only added or changed differently on both is a file conflict (two regular files of one size and mode are first compared by their bytes, over the pull home already serves, and the same bytes are no conflict: owner decision 2026-12-03, the one place content is read), asked one file at a time at a terminal (take home's copy, take this one's, or skip) and blocking with `--yes` or without one. One unit can now push and pull in one sync: the push half first, under home's marker and push backup when it has anything to push, then the pull half, under a leaf marker that says per file (record version 2, which 0.4.14 refuses rather than resume whole); an interrupted one is decided per file again, where what already moved reads as changed alike. A side's new hash is recorded only if every entry recorded for it is what was read after the transfer; otherwise both are `unresolved` and the next sync decides per file again. A baseline without manifests decides whole once. A take of home's copy that resumes into the backup run a marker names keeps the leaf's copy beside any copy an earlier attempt kept there (`<name>.~2`, `.~3`, …), and a backup that cannot keep it stops the unit before the file is replaced (review E2B-01). The design review's twelve findings, the code review's and the exit review's are in the text. Nothing home acts on changes: wire and data versions stay, so a 0.4.15 leaf syncs with a 0.4.14 home and the other way round, a 0.4.14 home only missing a per-file unit's report and refusing the dry run's comparison, so a file is asked about there that a 0.4.15 home settles (home now serves a pull, which only reads, under a dry run's queue entry too); the CLI and its daemon speak local wire 8. Release 0.4.15).
 Captures the design discussion; nothing here is final. Rev 4 added the daemon control plane, FIFO queue + leases,
 quarantine/rollback, journal, dogfood via --as. v0.1's working record is `docs/v0.1-notes.md`,
 `docs/v0.1-review.md` and `docs/v0.1-fixes.md`; where they disagree, the review and fixes win.*
@@ -575,7 +575,20 @@ and the decision is manual.
   as it backs up every push; taking home's is a pull, which the leaf backs
   up under `backup/resolved/<when>/<rel>` beside its state (the marker
   names that run, so a resume keeps writing into it; the next sync sweeps
-  runs older than 14 days that no marker names). A take of home's copy
+  runs older than 14 days that no marker names). A run a resume writes
+  into keeps every copy (review E2B-01): what an earlier sync kept there
+  stays, and the copy a later take replaces goes beside it as
+  `<name>.~2`, then `.~3` and so on, the first name the run does not
+  hold, never over anything already there (a directory or link in the way
+  of a path's parent moves that path's tree under the parent's next free
+  name the same way). Only what this same transfer already kept is not
+  kept twice: a path it replaced and then deletes, or the very file a
+  rename never replaced, still hard-linked there. A backup that cannot
+  keep a copy (no free name, a rename, link or copy that fails) fails the
+  unit before that path is replaced, saying why, its markers kept. Home's
+  push runs are not reused: each is opened empty for one transfer, so
+  whatever one holds that transfer kept, and its first copy stands, as
+  rollback needs. A take of home's copy
   under a marker already open that names no run (an interrupted per-file
   sync's, taken whole, rev 25) puts that marker again naming the new run
   before the transfer (review EXB-01). The answers are planned again and
@@ -805,7 +818,12 @@ listing `<unit>/<path>` in red, exit 2. Without a terminal, or with
    path the table pulled on its own is not, as a plain pull's is not: the
    leaf had not changed it since the baseline. A run that takes nothing
    keeps nothing, even resuming under a marker that names a backup run; the
-   marker keeps naming it for a later answer (review R1B-04).
+   marker keeps naming it for a later answer (review R1B-04), and the unit's
+   report names no backup (review E2B-05). Resuming into a run that already
+   holds a taken path keeps the leaf's copy now beside the earlier one, as
+   `<name>.~2` and on (rev 22, "Conflicts"); a copy the backup cannot keep
+   stops the unit, interrupted, before the path is replaced (review
+   E2B-01).
 5. Both sides are hashed again (home's `Rehash`, then this leaf's), then
    both manifests read again and decided against the old baseline once
    more: every path a half wrote must now be what it sent, or the unit stops
@@ -869,7 +887,10 @@ not moved is planned again; a file conflict not yet carried out is asked
 again, since nothing of it was written. Guardrail 6 holds the pull half:
 a leaf path it would replace or delete that changed after the marker's
 start refuses until `--confirm-delete <unit>`. A file the resume takes
-home's copy of goes into the backup run its marker names. Where home's
+home's copy of goes into the backup run its marker names, which is why
+guardrail 6 lets it pass: the run keeps the leaf's copy now beside any copy
+an earlier attempt kept there, under the next free `<name>.~<n>`, or the
+unit stops before the file is replaced (review E2B-01). Where home's
 marker fenced the unit meanwhile, home's side changed only by an agent on
 home; where it did not (nothing was to be pushed), another leaf may have
 changed it too, which reads as home changing, as above. A file changed

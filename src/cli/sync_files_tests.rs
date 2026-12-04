@@ -279,3 +279,6 @@ fn a_unit_the_plan_of_the_answers_changes_is_shown_before_apply_this_plan() {
     assert!(r.out[..resolved].contains("work/q"), "{}", r.out);
     assert!(!bed.leaf_hd.join("work/r/extra.txt").exists());
 }
+
+#[path = "sync_again_tests.rs"]
+mod again;

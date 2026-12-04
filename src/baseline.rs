@@ -113,6 +113,44 @@ mod tests {
         assert!(err.contains("version 99"), "{err}");
     }
 
+    /// Review E2B-03: the sidecar is written before the baseline, so a
+    /// sidecar that cannot be written leaves the old pair, both usable.
+    #[test]
+    fn a_sidecar_that_cannot_be_written_leaves_the_old_pair() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let none = || Sides {
+            leaf: vec![],
+            home: vec![],
+            unresolved: vec![],
+        };
+        let old = b("work/x");
+        put_with_files(tmp.path(), &old, Some(&none())).unwrap();
+        let dir = std::fs::read_dir(tmp.path().join("baseline-files"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let mode = |m| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(m));
+        mode(0o555).unwrap();
+        let new = Baseline {
+            at: 8,
+            ..b("work/x")
+        };
+        let r = put_with_files(tmp.path(), &new, Some(&none()));
+        mode(0o755).unwrap();
+        assert!(r.is_err(), "{r:?}");
+        assert_eq!(
+            store(tmp.path()).get::<Baseline>("work/x").unwrap(),
+            Some(old.clone())
+        );
+        assert!(matches!(
+            baseline_files::load(tmp.path(), &old),
+            baseline_files::Loaded::Usable(_)
+        ));
+    }
+
     #[test]
     fn corrupt_record_is_an_error_not_absent() {
         let tmp = tempfile::tempdir().unwrap();

@@ -52,6 +52,11 @@ fn a_resume_that_takes_nothing_keeps_nothing() {
     let dir = leaf_markers(&bed)[0].backup.clone().expect("named");
     let r = sync_with(&bed, &home, &taking(&[("both.txt", Take::Leaf)])).unwrap();
     assert_eq!(r.outcome, Outcome::Done, "{r:#?}");
+    // Nor says it kept anything there (review E2B-05).
+    assert_eq!(r.applied[0].backup, None, "{r:#?}");
+    let log = home.log(&Default::default()).unwrap();
+    let named = format!(" backup:{}", dir.display());
+    assert!(log.iter().all(|l| !l.detail.contains(&named)), "{log:#?}");
     assert_eq!(read(&leaf_file(&bed, "pulled.txt")), "v2 from home\n");
     assert_eq!(read(&home_file(&bed, "both.txt")), "the leaf's, longer\n");
     assert_eq!(find(&dir, "pulled.txt"), None, "not taken: not kept");

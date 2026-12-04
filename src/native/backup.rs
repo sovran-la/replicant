@@ -11,8 +11,12 @@
 //! there throughout, after a crash or a failed rename too. A kind change is
 //! the exception by its nature: the old kind goes before the new one arrives.
 //!
-//! A path already kept in this run is not kept again: the run's copy is
-//! the one from before the run touched it, which is what rollback needs.
+//! A path this transfer already kept is not kept again: the run's copy is
+//! the one from before the transfer touched it, which is what rollback
+//! needs. A run reused across syncs (the leaf's resolved run) keeps every
+//! earlier copy too, the newer one beside it as `<name>.~2`, `.~3`, …; and
+//! a backup that cannot keep a path it was asked to keep fails, so the
+//! write that would replace it never happens (`backup_place.rs`).
 //!
 //! Directories are not kept, since nothing in one is lost by removing it once
 //! it is empty; but what they were is what a rollback must put back. Each one
@@ -20,14 +24,22 @@
 //! `run-<n>.dirs` beside the run's directory ([`Backup::note_dir`]): a record
 //! that, like the directory, survives a leaf dying before it reports.
 
-use super::temp_name;
 use crate::{Error, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
 use std::io::{self, BufRead as _, Write as _};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+#[path = "backup_copy.rs"]
+mod copy;
+use copy::copy_whole;
+pub use copy::{copy_tree, is_unfinished, remove_tree};
+#[path = "backup_place.rs"]
+mod place;
+use place::Ledger;
+pub use place::MOST;
 
 /// How a path is moved into the backup: `std::fs::rename`, or a stand-in
 /// that fails the way another filesystem would.
@@ -39,19 +51,6 @@ fn rename(from: &Path, to: &Path) -> io::Result<()> {
 
 fn hard_link(from: &Path, to: &Path) -> io::Result<()> {
     fs::hard_link(from, to)
-}
-
-/// Copy `from` to `to`, whole or not at all: under a temporary name there, and
-/// renamed once it is finished. `Backup::kept`'s reader skips temporary names.
-fn copy_whole(from: &Path, to: &Path) -> io::Result<()> {
-    let name = to.file_name().map(|n| n.to_string_lossy());
-    let temp = to.with_file_name(temp_name(&name.unwrap_or_default()));
-    let _ = remove_tree(&temp);
-    let copied = copy_tree(from, &temp).and_then(|()| fs::rename(&temp, to));
-    if copied.is_err() {
-        let _ = remove_tree(&temp);
-    }
-    copied
 }
 
 /// What a directory was before a run first touched it.
@@ -96,16 +95,18 @@ pub struct Backup {
     /// Only these unit paths, and what lies under them, are kept; empty:
     /// every one. See [`Backup::only`].
     only: Vec<String>,
+    /// The run may hold earlier syncs' copies. See [`Backup::reused`].
+    reused: bool,
+    /// What this backup and its clones kept, held while one is kept.
+    ledger: Arc<Mutex<Ledger>>,
+    most: u32,
 }
 
 impl Backup {
+    /// A backup into a run of its own: everything the run holds, this
+    /// transfer kept (home's `run-<n>`).
     pub fn new(dir: PathBuf) -> Self {
-        Self {
-            dir,
-            rename,
-            link: hard_link,
-            only: vec![],
-        }
+        Self::with_rename(dir, rename).linking(hard_link)
     }
 
     /// With `rename` standing in for both the rename and the hard link.
@@ -115,7 +116,15 @@ impl Backup {
             rename,
             link: rename,
             only: vec![],
+            reused: false,
+            ledger: Arc::default(),
+            most: MOST,
         }
+    }
+
+    fn linking(mut self, link: Rename) -> Self {
+        self.link = link;
+        self
     }
 
     /// Keep only `paths` and what lies under them (empty: everything): a
@@ -127,8 +136,28 @@ impl Backup {
         self
     }
 
+    /// The run is one earlier syncs may have kept copies in (the leaf's
+    /// resolved run an open marker names, which each resume writes into):
+    /// those copies stay, and a path whose name one holds is kept beside it
+    /// as `<name>.~2`, `.~3`, … (review E2B-01; `backup_place.rs`).
+    pub fn reused(mut self) -> Self {
+        self.reused = true;
+        self
+    }
+
+    /// At most `most` copies of one name (tests).
+    #[cfg(test)]
+    pub fn most(mut self, most: u32) -> Self {
+        self.most = most;
+        self
+    }
+
     fn keeps(&self, rel: &str) -> bool {
         self.only.is_empty() || self.only.iter().any(|p| crate::paths::is_within(rel, p))
+    }
+
+    fn ledger(&self) -> MutexGuard<'_, Ledger> {
+        self.ledger.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn dir(&self) -> &Path {
@@ -141,12 +170,10 @@ impl Backup {
         if !self.keeps(rel) {
             return Ok(());
         }
-        self.real_parents(rel)?;
-        let dest = self.dir.join(rel);
-        if fs::symlink_metadata(&dest).is_ok() {
-            // Kept earlier in this run: that copy is the original.
+        let mut led = self.ledger();
+        let Some(dest) = self.place(&mut led, abs, rel)? else {
             return Ok(());
-        }
+        };
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent).map_err(|e| cannot(rel, e))?;
         }
@@ -155,6 +182,7 @@ impl Backup {
         if !(meta.is_file() && (self.link)(abs, &dest).is_ok()) {
             copy_whole(abs, &dest).map_err(|e| cannot(rel, e))?;
         }
+        led.kept(rel);
         Ok(())
     }
 
@@ -183,98 +211,39 @@ impl Backup {
         note().map_err(|e| Error::Transfer(format!("could not note what {rel} was: {e}")))
     }
 
-    /// Nothing between the run's directory and `rel` is a file or link: the
-    /// run keeps links as links, and one must never be followed out of here.
-    fn real_parents(&self, rel: &str) -> Result<()> {
-        let mut d = self.dir.clone();
-        let comps: Vec<&str> = rel.split('/').collect();
-        for c in &comps[..comps.len() - 1] {
-            d.push(c);
-            if fs::symlink_metadata(&d).is_ok_and(|m| !m.is_dir()) {
-                return Err(Error::Transfer(format!(
-                    "could not back up {rel}: {c} is already kept in this run as something that \
-                     is not a directory"
-                )));
-            }
-        }
-        Ok(())
-    }
-
     /// Move `abs` (the unit-relative `rel`, a file, link or directory) out of
     /// the way into the backup; one this backup does not keep is removed.
     pub fn keep(&self, abs: &Path, rel: &str) -> Result<()> {
         if !self.keeps(rel) {
             return remove_tree(abs);
         }
-        self.real_parents(rel)?;
-        let dest = self.dir.join(rel);
-        if fs::symlink_metadata(&dest).is_ok() {
-            // Kept earlier in this run: that copy is the original.
+        let mut led = self.ledger();
+        let Some(dest) = self.place(&mut led, abs, rel)? else {
             return remove_tree(abs);
-        }
+        };
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent).map_err(|e| cannot(rel, e))?;
         }
         match (self.rename)(abs, &dest) {
-            Ok(()) => Ok(()),
+            Ok(()) => {}
             Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {
                 copy_whole(abs, &dest).map_err(|e| {
                     Error::Transfer(format!(
                         "could not back up {rel} across filesystems before replacing it: {e}"
                     ))
                 })?;
-                remove_tree(abs)
+                remove_tree(abs)?;
             }
-            Err(e) => Err(cannot(rel, e)),
+            Err(e) => return Err(cannot(rel, e)),
         }
+        led.kept(rel);
+        Ok(())
     }
 }
 
-/// Whether a path in a run's directory is a temporary name, or under one: a
-/// copy that did not finish, which is not something the run kept.
-pub fn is_unfinished(rel: &str) -> bool {
-    rel.split('/').any(super::is_temp)
-}
-
-/// Copy a file, link or directory tree with its modes and file mtimes.
-pub fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
-    let meta = fs::symlink_metadata(from)?;
-    let ft = meta.file_type();
-    if ft.is_symlink() {
-        std::os::unix::fs::symlink(fs::read_link(from)?, to)?;
-    } else if ft.is_dir() {
-        fs::create_dir(to)?;
-        for e in fs::read_dir(from)? {
-            let e = e?;
-            copy_tree(&e.path(), &to.join(e.file_name()))?;
-        }
-        fs::set_permissions(to, fs::Permissions::from_mode(meta.permissions().mode()))?;
-    } else if !ft.is_file() {
-        // Copying a FIFO would block for a writer that never comes.
-        return Err(io::Error::other(format!(
-            "{} is a socket, FIFO or device",
-            from.display()
-        )));
-    } else {
-        fs::copy(from, to)?;
-        // Read-only is enough: the owner may set times on any mode.
-        let f = fs::File::open(to)?;
-        f.set_times(fs::FileTimes::new().set_modified(meta.modified()?))?;
-        super::fsync(&f)?;
-    }
-    Ok(())
-}
-
-/// Remove a file, link or directory tree; a missing path is no error.
-pub fn remove_tree(abs: &Path) -> Result<()> {
-    match fs::symlink_metadata(abs) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e.into()),
-        Ok(m) if m.is_dir() => Ok(fs::remove_dir_all(abs)?),
-        Ok(_) => Ok(fs::remove_file(abs)?),
-    }
-}
-
+#[cfg(test)]
+#[path = "backup_reused_tests.rs"]
+mod reused_tests;
 #[cfg(test)]
 #[path = "backup_tests.rs"]
 mod tests;

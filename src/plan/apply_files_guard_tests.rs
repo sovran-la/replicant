@@ -207,3 +207,29 @@ fn homes_kind_change_never_deletes_a_file_only_the_leaf_has() {
     assert_eq!(read(&leaf_file(&bed, "pulled.txt")), "v2 from home\n");
     assert_eq!(read(&home_file(&bed, "d")), "a file on home now\n");
 }
+
+/// Review E2B-02: the pull half is held to the target the plan saw. A leaf
+/// file it would replace, edited after apply decided the unit again (here
+/// while home opens the push half's run), is never written over: the unit
+/// stops interrupted, the edit kept.
+#[test]
+fn a_leaf_file_edited_after_the_re_decide_is_not_pulled_over() {
+    use super::resume::{inner, two_ways};
+    use crate::native::tests_fixture::{Fault, Faulty};
+    let (bed, home) = two_ways();
+    let pulled = leaf_file(&bed, "pulled.txt");
+    let link = Faulty::new(inner(&bed, &home), Fault::None).on_call(Box::new(|r, _| {
+        if matches!(r, HomeRequest::BeginPush { rel, .. } if rel == "work") {
+            testutil::write(&pulled, "edited mid-apply, longer\n");
+        }
+        Ok(())
+    }));
+    let r = sync_over(&bed, &link, &SyncOpts::default());
+    assert!(
+        matches!(&r.outcome, Outcome::Interrupted { rel, .. } if rel == "work"),
+        "{r:#?}"
+    );
+    assert_eq!(read(&pulled), "edited mid-apply, longer\n");
+    assert_eq!(read(&home_file(&bed, "pushed.txt")), "v2 from the leaf\n");
+    assert_eq!(leaf_markers(&bed).len(), 1, "kept for the resume");
+}

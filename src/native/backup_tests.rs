@@ -2,6 +2,7 @@ use super::*;
 use crate::native::manifest::tests::set_mtime;
 use crate::native::manifest::{EntryKind, Manifest};
 use crate::testutil::write;
+use std::os::unix::fs::PermissionsExt as _;
 
 fn exdev(_: &Path, _: &Path) -> io::Result<()> {
     Err(io::Error::from_raw_os_error(libc::EXDEV))

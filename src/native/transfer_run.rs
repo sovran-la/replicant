@@ -153,7 +153,10 @@ impl Transfer {
             return Err(Error::Transfer("stopped".into()));
         }
         let c = &d.changes;
-        let backup = (self.backup.clone()).map(|d| Backup::new(d).only(self.keep_only.clone()));
+        // The leaf's resolved run, which a resume writes into again: what an
+        // earlier sync kept there stays (review E2B-01).
+        let backup =
+            (self.backup.clone()).map(|d| Backup::new(d).reused().only(self.keep_only.clone()));
         let rx = Receiver::open(&self.leaf_path, self.is_file, None, backup)?.expecting(&d.target);
         for e in &c.open {
             rx.mkdir(e)?;

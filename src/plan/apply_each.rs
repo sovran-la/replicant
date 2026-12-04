@@ -69,9 +69,6 @@ pub(in crate::plan) fn apply_all(
             total,
         });
         let started = Instant::now();
-        // The announcement blocks while the CLI does not read (suspended,
-        // its terminal paused) and raises the abort if the CLI is gone: an
-        // abort raised meanwhile stops this unit before any of it is written.
         // The unit's live counters, as its start line's fields.
         let counts = |c: crate::native::transfer::Counts| {
             progress.emit(ProgressEvent::UnitProgress {
@@ -89,6 +86,9 @@ pub(in crate::plan) fn apply_all(
             progress: &counts,
             ..Ops::new(link, ctx, watch.id(), watch.abort(), p.streams)
         };
+        // The announcement blocks while the CLI does not read (suspended,
+        // its terminal paused) and raises the abort if the CLI is gone: an
+        // abort raised meanwhile stops this unit before any of it is written.
         let r = match s {
             _ if watch.abort().raised() => Ok(Done::Stopped(stopped_before(u, watch))),
             Step::Adopt(f) => files::adopted(&ops, f)
