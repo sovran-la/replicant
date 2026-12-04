@@ -2,6 +2,7 @@
 //! the row kind and whether it blocks; and markers.
 
 use super::*;
+use crate::marker::Direction;
 use crate::record::RECORD_VERSION;
 use crate::units::UnitKind;
 
@@ -34,6 +35,7 @@ fn marker(direction: Direction) -> Marker {
         started_at: 9,
         push: None,
         backup: None,
+        per_file: false,
     }
 }
 

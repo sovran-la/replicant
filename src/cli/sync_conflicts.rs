@@ -5,12 +5,17 @@
 //! leaves the unit as it is and lets the rest of the plan go, and the run
 //! still ends saying what was left (PLAN.md, "Skip is not neutral").
 //!
+//! A loose unit decided per file (rev 25) asks the same three choices once
+//! per file conflict, in plan order beside the units' conflicts; a skipped
+//! file is left as it is on both sides while the rest of its unit goes.
+//!
 //! Any other answer is asked again. End of input or Ctrl-C ends the
 //! questions with nothing sent, so nothing is written.
 
 use super::Term;
 use super::render::{Style, head};
 use crate::decide::{Decision, Resolution, Take};
+use crate::plan::apply::FileRef;
 use crate::plan::{Plan, PlannedUnit};
 use crate::units::UnitKind;
 use std::fmt::Write as _;
@@ -20,43 +25,65 @@ use std::fmt::Write as _;
 pub struct Answers {
     pub resolve: Vec<Resolution>,
     pub skip: Vec<String>,
+    /// Skipped file conflicts of units decided per file (rev 25).
+    pub skip_files: Vec<FileRef>,
 }
 
 impl Answers {
-    /// Whether these answers take a copy for `rel`.
+    /// Whether these answers take a copy for `rel`, or for a file of it.
     pub fn takes(&self, rel: &str) -> bool {
         self.resolve.iter().any(|r| r.rel == rel)
     }
+
+    /// Whether anything was skipped.
+    pub fn skipped(&self) -> bool {
+        !self.skip.is_empty() || !self.skip_files.is_empty()
+    }
 }
 
-/// The conflicts in `p` a person may answer.
-pub fn open(p: &Plan) -> Vec<&PlannedUnit> {
-    p.units
-        .iter()
-        .filter(|u| u.resolvable && matches!(u.decision, Decision::Conflict { .. }))
-        .collect()
-}
-
-/// Ask about every conflict in `p`. `None`: the questions were ended (end
-/// of input, Ctrl-C); nothing may be sent.
+/// Ask about every conflict in `p`, a unit's or a file's. `None`: the
+/// questions were ended (end of input, Ctrl-C); nothing may be sent.
 pub fn ask_all(t: &mut Term<'_>, p: &Plan) -> std::io::Result<Option<Answers>> {
     let mut a = Answers::default();
-    for u in open(p) {
-        match ask(t, p, u)? {
-            None => return Ok(None),
-            Some(None) => a.skip.push(u.rel.clone()),
-            Some(Some(take)) => a.resolve.push(Resolution {
-                rel: u.rel.clone(),
-                take,
-            }),
+    for u in &p.units {
+        if u.resolvable && matches!(u.decision, Decision::Conflict { .. }) {
+            match ask(t, p, &question(p, u, t.style))? {
+                None => return Ok(None),
+                Some(None) => a.skip.push(u.rel.clone()),
+                Some(Some(take)) => a.resolve.push(Resolution {
+                    rel: u.rel.clone(),
+                    take,
+                    path: None,
+                }),
+            }
+        }
+        for c in u
+            .decision
+            .file_conflicts()
+            .iter()
+            .filter(|c| c.take.is_none())
+        {
+            let q = files::question(p, u, &c.path, t.style);
+            match ask(t, p, &q)? {
+                None => return Ok(None),
+                Some(None) => a.skip_files.push(FileRef {
+                    rel: u.rel.clone(),
+                    path: c.path.clone(),
+                }),
+                Some(Some(take)) => a.resolve.push(Resolution {
+                    rel: u.rel.clone(),
+                    take,
+                    path: Some(c.path.clone()),
+                }),
+            }
         }
     }
     Ok(Some(a))
 }
 
-/// One conflict's question. `None`: ended; `Some(None)`: skipped.
-fn ask(t: &mut Term<'_>, p: &Plan, u: &PlannedUnit) -> std::io::Result<Option<Option<Take>>> {
-    write!(t.out, "{}", question(p, u, t.style))?;
+/// One question. `None`: ended; `Some(None)`: skipped.
+fn ask(t: &mut Term<'_>, p: &Plan, q: &str) -> std::io::Result<Option<Option<Take>>> {
+    write!(t.out, "{q}")?;
     loop {
         write!(t.out, "Which? [1/2/s] ")?;
         t.out.flush()?;
@@ -128,6 +155,12 @@ pub fn question(p: &Plan, u: &PlannedUnit, st: Style) -> String {
         "  {me:<w$}  {}",
         side(&u.leaf_head, u.leaf_dirty, u.leaf_files)
     );
+    choices(&mut s, me, home);
+    s
+}
+
+/// The three choices, a unit's or a file's.
+fn choices(s: &mut String, me: &str, home: &str) {
     let _ = writeln!(
         s,
         "  1) use {home}'s copy  (pull: {me}'s is kept in a backup here)"
@@ -137,26 +170,32 @@ pub fn question(p: &Plan, u: &PlannedUnit, st: Style) -> String {
         "  2) use {me}'s copy  (push: {home}'s is kept in its push backup)"
     );
     let _ = writeln!(s, "  s) skip: leave it as it is, and sync the rest");
-    s
 }
 
-/// What a run that skipped conflicts ends with: red, one line per path.
-pub fn unresolved(skip: &[String], st: Style) -> String {
+/// What a run that skipped conflicts ends with: red, one line per unit or
+/// `<unit>/<file>`.
+pub fn unresolved(a: &Answers, st: Style) -> String {
+    let paths: Vec<String> = (a.skip.iter().cloned())
+        .chain(a.skip_files.iter().map(|f| f.to_string()))
+        .collect();
     let mut s = String::new();
     let _ = writeln!(
         s,
         "{}",
         st.red(&format!(
             "{} conflict{} left unresolved; the next sync asks again:",
-            skip.len(),
-            if skip.len() == 1 { "" } else { "s" }
+            paths.len(),
+            if paths.len() == 1 { "" } else { "s" }
         ))
     );
-    for rel in skip {
-        let _ = writeln!(s, "  {}", st.red(rel));
+    for p in &paths {
+        let _ = writeln!(s, "  {}", st.red(p));
     }
     s
 }
+
+#[path = "sync_conflicts_files.rs"]
+mod files;
 
 #[cfg(test)]
 #[path = "sync_conflicts_tests.rs"]

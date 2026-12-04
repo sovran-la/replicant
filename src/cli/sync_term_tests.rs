@@ -37,7 +37,8 @@ pub(super) fn answer(s: &str) -> std::io::Result<String> {
     Ok(format!("{s}\n"))
 }
 
-/// Answers as the harness logs them: `rel=leaf` or `rel=home`, in order.
+/// Answers as the harness logs them: `rel=leaf` or `rel=home`, in order; a
+/// file's as `rel:path=leaf`.
 pub(super) fn answers(r: &[crate::decide::Resolution]) -> String {
     let each: Vec<String> = r
         .iter()
@@ -46,7 +47,10 @@ pub(super) fn answers(r: &[crate::decide::Resolution]) -> String {
                 crate::decide::Take::Leaf => "leaf",
                 crate::decide::Take::Home => "home",
             };
-            format!("{}={side}", r.rel)
+            match &r.path {
+                Some(p) => format!("{}:{p}={side}", r.rel),
+                None => format!("{}={side}", r.rel),
+            }
         })
         .collect();
     each.join(",")

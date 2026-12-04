@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::decide::unserved::{UnservedInputs, UnservedReason, decide_unserved};
+use crate::marker::Direction;
 use crate::record::RECORD_VERSION;
 use crate::units::UnitKind;
 
@@ -21,6 +22,7 @@ fn marker(host: &str, direction: Direction, source: UnitState) -> Marker {
         started_at: 99,
         push: None,
         backup: None,
+        per_file: false,
     }
 }
 
@@ -34,6 +36,7 @@ fn with(leaf: &UnitState, home: &UnitState, lm: Option<&Marker>, hm: Option<&Mar
         baseline: None,
         leaf_marker: lm,
         home_marker: hm,
+        per_file: false,
     })
 }
 
@@ -170,6 +173,7 @@ fn at(
         baseline: b,
         leaf_marker: lm,
         home_marker: hm,
+        per_file: false,
     })
 }
 

@@ -20,6 +20,7 @@ fn marker(rel: &str) -> Marker {
         started_at: 1,
         push: None,
         backup: None,
+        per_file: false,
     }
 }
 
@@ -154,6 +155,7 @@ fn take_is_a_direction_and_reads_back_from_json() {
     let r = Resolution {
         rel: "work/r".into(),
         take: Take::Home,
+        path: None,
     };
     let text = serde_json::to_string(&r).unwrap();
     assert_eq!(text, r#"{"rel":"work/r","take":"home"}"#);

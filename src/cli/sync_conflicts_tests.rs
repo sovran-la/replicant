@@ -3,7 +3,7 @@ use crate::plan::{DiffSummary, Timings};
 use crate::state::UnitState;
 use std::io::Cursor;
 
-fn conflict(rel: &str, kind: UnitKind) -> PlannedUnit {
+pub(super) fn conflict(rel: &str, kind: UnitKind) -> PlannedUnit {
     PlannedUnit {
         rel: rel.into(),
         kind,
@@ -23,10 +23,12 @@ fn conflict(rel: &str, kind: UnitKind) -> PlannedUnit {
         resolvable: true,
         leaf_dirty: 0,
         home_dirty: 42,
+        files: None,
+        unresolved: vec![],
     }
 }
 
-fn plan(units: Vec<PlannedUnit>) -> Plan {
+pub(super) fn plan(units: Vec<PlannedUnit>) -> Plan {
     Plan {
         me: "birchbook".into(),
         home: "thistledown".into(),
@@ -38,9 +40,9 @@ fn plan(units: Vec<PlannedUnit>) -> Plan {
     }
 }
 
-const PLAIN: Style = Style { color: false };
+pub(super) const PLAIN: Style = Style { color: false };
 
-fn ask_with(p: &Plan, input: &str) -> (Option<Answers>, String) {
+pub(super) fn ask_with(p: &Plan, input: &str) -> (Option<Answers>, String) {
     let mut input = Cursor::new(input.as_bytes().to_vec());
     let (mut out, mut err) = (Vec::new(), Vec::new());
     let mut t = Term {
@@ -103,8 +105,9 @@ fn only_resolvable_conflicts_are_asked_about_in_plan_order() {
         conflict("work/c", UnitKind::Repo),
         conflict("work/d", UnitKind::Repo),
     ]);
-    let rels: Vec<&str> = open(&p).iter().map(|u| u.rel.as_str()).collect();
-    assert_eq!(rels, vec!["work/c", "work/d"]);
+    let (a, out) = ask_with(&p, "s\ns\n");
+    assert_eq!(a.unwrap().skip, vec!["work/c", "work/d"]);
+    assert_eq!(out.matches("Which? [1/2/s] ").count(), 2);
 }
 
 #[test]
@@ -121,11 +124,13 @@ fn each_conflict_takes_its_own_answer() {
         vec![
             Resolution {
                 rel: "work/a".into(),
-                take: Take::Leaf
+                take: Take::Leaf,
+                path: None,
             },
             Resolution {
                 rel: "work/b".into(),
-                take: Take::Home
+                take: Take::Home,
+                path: None,
             },
         ]
     );
@@ -171,10 +176,15 @@ fn no_conflicts_asks_nothing() {
 
 #[test]
 fn what_was_skipped_is_listed_at_the_end() {
+    let skipped = |skip: &[&str]| Answers {
+        skip: skip.iter().map(|s| s.to_string()).collect(),
+        ..Default::default()
+    };
     assert_eq!(
-        unresolved(&["work/a".into()], PLAIN),
+        unresolved(&skipped(&["work/a"]), PLAIN),
         "1 conflict left unresolved; the next sync asks again:\n  work/a\n"
     );
-    let two = unresolved(&["work/a".into(), "work/b".into()], PLAIN);
+    let two = unresolved(&skipped(&["work/a", "work/b"]), PLAIN);
     assert!(two.starts_with("2 conflicts left unresolved"), "{two}");
+    assert!(!Answers::default().skipped() && skipped(&["work/a"]).skipped());
 }

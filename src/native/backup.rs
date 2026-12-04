@@ -93,6 +93,9 @@ pub struct Backup {
     dir: PathBuf,
     rename: Rename,
     link: Rename,
+    /// Only these unit paths, and what lies under them, are kept; empty:
+    /// every one. See [`Backup::only`].
+    only: Vec<String>,
 }
 
 impl Backup {
@@ -101,6 +104,7 @@ impl Backup {
             dir,
             rename,
             link: hard_link,
+            only: vec![],
         }
     }
 
@@ -110,7 +114,21 @@ impl Backup {
             dir,
             rename,
             link: rename,
+            only: vec![],
         }
+    }
+
+    /// Keep only `paths` and what lies under them (empty: everything): a
+    /// pull of a unit decided per file keeps the files the person took
+    /// home's copy of (rev 25), and replaces or deletes the rest as a plain
+    /// pull does, held to its target.
+    pub fn only(mut self, paths: Vec<String>) -> Self {
+        self.only = paths;
+        self
+    }
+
+    fn keeps(&self, rel: &str) -> bool {
+        self.only.is_empty() || self.only.iter().any(|p| crate::paths::is_within(rel, p))
     }
 
     pub fn dir(&self) -> &Path {
@@ -120,6 +138,9 @@ impl Backup {
     /// Keep `abs` (the unit-relative `rel`, a file or link) in the backup and
     /// leave it where it is, for a rename to replace.
     pub fn keep_beside(&self, abs: &Path, rel: &str) -> Result<()> {
+        if !self.keeps(rel) {
+            return Ok(());
+        }
         self.real_parents(rel)?;
         let dest = self.dir.join(rel);
         if fs::symlink_metadata(&dest).is_ok() {
@@ -140,6 +161,9 @@ impl Backup {
     /// Note what directory `rel` was, before it is removed, made or changed.
     /// A failure here stops the change: rollback could not undo it.
     pub fn note_dir(&self, rel: &str, mode: Option<u32>) -> Result<()> {
+        if !self.keeps(rel) {
+            return Ok(());
+        }
         let mut line = serde_json::to_vec(&DirWas {
             rel: rel.to_string(),
             mode,
@@ -177,8 +201,11 @@ impl Backup {
     }
 
     /// Move `abs` (the unit-relative `rel`, a file, link or directory) out of
-    /// the way into the backup.
+    /// the way into the backup; one this backup does not keep is removed.
     pub fn keep(&self, abs: &Path, rel: &str) -> Result<()> {
+        if !self.keeps(rel) {
+            return remove_tree(abs);
+        }
         self.real_parents(rel)?;
         let dest = self.dir.join(rel);
         if fs::symlink_metadata(&dest).is_ok() {

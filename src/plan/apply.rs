@@ -54,6 +54,25 @@ pub struct SyncOpts {
     /// neutral"). Each must name a conflict this plan may resolve.
     #[serde(default)]
     pub skip: Vec<String>,
+    /// File conflicts of units decided per file the person skipped (rev
+    /// 25): left as they are while the rest of each unit goes.
+    #[serde(default)]
+    pub skip_files: Vec<FileRef>,
+}
+
+/// One file of a unit decided per file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileRef {
+    pub rel: String,
+    /// Relative to the unit.
+    pub path: String,
+}
+
+impl std::fmt::Display for FileRef {
+    /// `<unit>/<path>`, as the run's end lists it.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}", self.rel, self.path)
+    }
 }
 
 /// How a sync ended.
@@ -110,6 +129,10 @@ pub struct AppliedUnit {
     /// here (rev 22).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup: Option<std::path::PathBuf>,
+    /// A unit decided per file (rev 25): what its pull half did here, in
+    /// the dry run's notation; `changes` is then its push half, on home.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pulled: Vec<String>,
     /// From the unit's start (its marker, or a push's dry run) to its
     /// journal line.
     #[serde(default)]

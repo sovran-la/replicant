@@ -47,6 +47,8 @@ pub struct Applied {
     pub failure: Option<String>,
     /// Stopped by its abort (a lost lease, the CLI gone).
     pub stopped: bool,
+    /// (source, target) as its verification read them.
+    pub verified: Option<Box<(Manifest, Manifest)>>,
 }
 
 impl Applied {
@@ -107,11 +109,26 @@ impl<'a> Ops<'a> {
 
     /// Carry the transfer out, as `fresh`, its dry run just before, says.
     pub fn apply(&self, x: &Xfer, fresh: &Diffed) -> Applied {
-        let ran = x.apply(&self.env(), fresh);
+        Self::applied(x.apply(&self.env(), fresh))
+    }
+
+    /// Carry one half of a unit decided per file out, unverified: the unit
+    /// verifies both halves (rev 25).
+    pub fn apply_half(&self, x: &Xfer, fresh: &Diffed) -> Applied {
+        Self::applied(x.apply_half(&self.env(), fresh))
+    }
+
+    fn applied(ran: crate::native::transfer::Ran) -> Applied {
         Applied {
             failure: (!ran.ok()).then(|| ran.why()),
             stopped: ran.stopped,
             itemized: ran.itemized,
+            verified: ran.verified,
         }
+    }
+
+    /// Both sides of `x`'s unit as they are now: (source, target).
+    pub fn manifests(&self, x: &Xfer) -> Result<(Manifest, Manifest)> {
+        x.manifests(&self.env())
     }
 }

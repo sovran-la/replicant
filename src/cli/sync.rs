@@ -42,6 +42,9 @@ use conflicts::Answers;
 #[path = "sync_blockers.rs"]
 mod blockers;
 use blockers::{applies, blockers};
+#[path = "sync_show.rs"]
+mod output;
+use output::show;
 
 /// What `sync` was asked for, paths already absolutized.
 #[derive(Debug, Clone, Default)]
@@ -91,7 +94,13 @@ pub fn run(a: &Args, t: &mut Term<'_>, call: Call<'_>) -> Result<i32> {
     }
     let p = plan(a, call, &[])?;
     let text = render::plan(&p, a.verbose, t.style);
-    let blocked = blockers(&p, &a.confirm_delete, &a.home_dir, &[], !a.interactive);
+    let blocked = blockers(
+        &p,
+        &a.confirm_delete,
+        &a.home_dir,
+        &Answers::default(),
+        !a.interactive,
+    );
     if !a.interactive {
         let w: &mut dyn Write = &mut *t.err;
         write!(w, "{text}")?;
@@ -125,7 +134,7 @@ pub fn run(a: &Args, t: &mut Term<'_>, call: Call<'_>) -> Result<i32> {
             for u in p.units.iter().filter(|u| answers.takes(&u.rel)) {
                 write!(t.out, "{}", render::unit(&p, u, a.verbose, t.style))?;
             }
-            if blockers(&p, &a.confirm_delete, &a.home_dir, &answers.skip, true) {
+            if blockers(&p, &a.confirm_delete, &a.home_dir, &answers, true) {
                 write!(t.out, "{}", render::plan(&p, a.verbose, t.style))?;
                 writeln!(t.out, "{}", t.style.red("blocked; nothing written"))?;
                 return Ok(2);
@@ -134,10 +143,10 @@ pub fn run(a: &Args, t: &mut Term<'_>, call: Call<'_>) -> Result<i32> {
         }
     };
     let skipped = |code: i32, t: &mut Term<'_>| -> Result<i32> {
-        if answers.skip.is_empty() {
+        if !answers.skipped() {
             return Ok(code);
         }
-        write!(t.out, "{}", conflicts::unresolved(&answers.skip, t.style))?;
+        write!(t.out, "{}", conflicts::unresolved(&answers, t.style))?;
         Ok(if code == 0 { 2 } else { code })
     };
     if !applies(&p, &answers.skip) {
@@ -214,6 +223,7 @@ fn send(
         accept_rollback: a.accept_rollback.clone(),
         resolve: answers.resolve.clone(),
         skip: answers.skip.clone(),
+        skip_files: answers.skip_files.clone(),
     };
     let mut streamed = 0;
     let reply = {
@@ -254,45 +264,6 @@ fn send(
     }
     text.push_str(&render::synced(&r, list, t.style));
     show(a, t, code, text, &*r, true)
-}
-
-/// Print `text` (or `json`; on one line when it ends a stream of events):
-/// to stdout, unless this is a non-interactive run that did not finish
-/// cleanly, which reports on stderr.
-fn show(
-    a: &Args,
-    t: &mut Term<'_>,
-    code: i32,
-    text: String,
-    json: &dyn erased_json::Json,
-    one_line: bool,
-) -> Result<i32> {
-    let w: &mut dyn Write = if !a.interactive && code != 0 {
-        &mut *t.err
-    } else {
-        &mut *t.out
-    };
-    if a.json {
-        writeln!(w, "{}", json.json(one_line)?)?;
-    } else {
-        write!(w, "{text}")?;
-    }
-    Ok(code)
-}
-
-mod erased_json {
-    pub trait Json {
-        fn json(&self, one_line: bool) -> crate::Result<String>;
-    }
-    impl<T: serde::Serialize> Json for T {
-        fn json(&self, one_line: bool) -> crate::Result<String> {
-            match one_line {
-                true => serde_json::to_string(self),
-                false => serde_json::to_string_pretty(self),
-            }
-            .map_err(|e| crate::Error::Daemon(e.to_string()))
-        }
-    }
 }
 
 #[cfg(test)]

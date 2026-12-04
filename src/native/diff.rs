@@ -87,7 +87,7 @@ impl ChangeList {
 }
 
 /// Whether `t` already is what `s` says, so nothing need be sent.
-fn same(s: &Entry, t: &Entry) -> bool {
+pub(crate) fn same(s: &Entry, t: &Entry) -> bool {
     match s.kind {
         EntryKind::File => s.size == t.size && s.mtime_ns == t.mtime_ns && s.mode == t.mode,
         EntryKind::Symlink => s.link == t.link,

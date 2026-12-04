@@ -26,6 +26,8 @@ mod plan_step;
 
 #[path = "apply_each.rs"]
 mod each;
+#[path = "apply_files.rs"]
+mod files;
 pub(super) use each::apply_all;
 use each::stopped_before;
 
@@ -129,6 +131,7 @@ fn transfer(
                     started_at: crate::now_secs(),
                     push: None,
                     backup: backup.clone(),
+                    per_file: false,
                 })?;
             }
         }
@@ -217,12 +220,12 @@ fn transfer(
         })?,
         "agree",
     )?;
-    let store = baseline::store(ctx.state_dir);
     match &agreed {
-        Some(b) => store.put(b)?,
-        None => store.delete(&u.rel)?,
+        Some(b) => baseline::put_with_files(ctx.state_dir, b, whole_files(u, xfer, &ran).as_ref())?,
+        None => baseline::remove(ctx.state_dir, &u.rel)?,
     }
-    if direction == Direction::Pull {
+    // A per-file sync this whole take of the unit replaces (rev 25) is over.
+    if direction == Direction::Pull || markers.get::<Marker>(&u.rel)?.is_some_and(|m| m.per_file) {
         markers.delete(&u.rel)?;
     }
     let mut applied = applied(u, action, resumed, &ran);
@@ -271,13 +274,19 @@ fn leaf_backup(
     ) {
         return Ok(None);
     }
+    new_backup(ctx, u).map(Some)
+}
+
+/// A new run directory for what a pull into `u` keeps here, created before
+/// a marker names it: `backup/resolved/<when>/<rel>`.
+fn new_backup(ctx: crate::plan::LeafCtx<'_>, u: &PlannedUnit) -> Result<std::path::PathBuf> {
     let dir = ctx
         .backup_dir()
         .join(RESOLVED)
         .join(crate::timefmt::compact(crate::now_secs()))
         .join(&u.rel);
     std::fs::create_dir_all(&dir)?;
-    Ok(Some(dir))
+    Ok(dir)
 }
 
 /// The leaf's backups of resolved pulls, under [`LeafCtx::backup_dir`].
@@ -287,4 +296,4 @@ pub const RESOLVED: &str = "resolved";
 
 #[path = "apply_after.rs"]
 mod after;
-use after::{adopt, after, applied};
+use after::{adopt, after, applied, rehash_home, rehash_leaf, whole_files};

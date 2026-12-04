@@ -54,133 +54,19 @@
 //! the unit, which needs a confirmation the marker does not carry).
 
 use crate::baseline::Baseline;
-use crate::marker::{Direction, Marker};
+use crate::marker::Marker;
 use crate::state::UnitState;
-use serde::{Deserialize, Serialize};
 
+mod decision;
+pub mod per_file;
 mod resolve;
 mod rollback;
 mod unserved;
+pub use decision::Decision;
+pub use per_file::{FileConflict, FileOutcome, decide_files};
 pub use resolve::{Resolution, Resolvable, Take, resolvable};
 pub use rollback::{Held, RolledBackPush, hold_rolled_back};
 pub use unserved::{UnservedInputs, UnservedReason, decide_unserved, files_here};
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case", tag = "decision")]
-pub enum Decision {
-    Nothing {
-        why: String,
-    },
-    Pull,
-    Push,
-    Conflict {
-        why: String,
-    },
-    /// A conflict the person resolved by taking `take`'s copy whole: a
-    /// push or a pull over what the other side changed ([`resolve`]).
-    Resolved {
-        take: Take,
-    },
-    /// Rerun an interrupted transfer in its original direction.
-    Resume {
-        direction: Direction,
-    },
-    /// Home holds another leaf's dead push of this path.
-    Quarantined {
-        by: String,
-        since: u64,
-    },
-    /// Explicitly unsubscribed, and a baseline says this leaf has it,
-    /// unchanged: the next sync deletes the leaf's copy (through guardrail 1).
-    /// See [`decide_unserved`] for when it is not.
-    Remove,
-    /// Present at baseline, now empty on `host`, and unchanged on the other
-    /// side. Never a plain pull or push: carrying it out removes the whole
-    /// unit on the other side, so it needs explicit confirmation, and has no
-    /// [`Decision::direction`].
-    DeletedOn {
-        host: String,
-    },
-    /// Home no longer serves this path, for a reason that is home's policy
-    /// rather than this host's choice (a cap narrowed, an exclude added, a
-    /// path dropped from fleet.toml), and nothing is marked over it. Never
-    /// moves data and never blocks; `changed` means the leaf holds work
-    /// since baseline that home will not accept (rendered red).
-    Orphaned {
-        reason: UnservedReason,
-        #[serde(default)]
-        changed: bool,
-    },
-    /// Home's fleet.toml has no root for this path: almost always a broken
-    /// config on home, not a decision. Blocking.
-    HomeRootMissing {
-        why: String,
-    },
-}
-
-impl Decision {
-    /// The direction a transfer would run, if any.
-    pub fn direction(&self) -> Option<Direction> {
-        match self {
-            Decision::Pull => Some(Direction::Pull),
-            Decision::Push => Some(Direction::Push),
-            Decision::Resume { direction } => Some(*direction),
-            Decision::Resolved { take } => Some(take.direction()),
-            _ => None,
-        }
-    }
-
-    /// Whether this unit needs a human: conflicts, quarantines, and deletions
-    /// awaiting confirmation.
-    pub fn is_blocking(&self) -> bool {
-        matches!(
-            self,
-            Decision::Conflict { .. }
-                | Decision::Quarantined { .. }
-                | Decision::DeletedOn { .. }
-                | Decision::HomeRootMissing { .. }
-        )
-    }
-
-    /// Whether applying the plan would do anything for this unit: a
-    /// transfer, a deletion, or the bookkeeping `Nothing` rows carry (an
-    /// `identical` or `both changed identically` unit records its baseline;
-    /// a `both empty` one drops the stale baseline that named it). Only a
-    /// unit the baseline already agrees about (`unchanged`), and one home
-    /// does not serve, are settled. A plan with no unit to apply is not
-    /// worth a question (the "Apply this plan?" over "nothing to do").
-    pub fn applies(&self) -> bool {
-        match self {
-            Decision::Nothing { why } => why != "unchanged",
-            Decision::Orphaned { .. } => false,
-            _ => true,
-        }
-    }
-
-    pub fn label(&self) -> String {
-        match self {
-            Decision::Nothing { why } => format!("nothing ({why})"),
-            Decision::Pull => "pull".into(),
-            Decision::Push => "push".into(),
-            Decision::Conflict { why } => format!("conflict ({why})"),
-            Decision::Resolved { take: Take::Leaf } => "push (resolved: this copy)".into(),
-            Decision::Resolved { take: Take::Home } => "pull (resolved: home's copy)".into(),
-            Decision::Resume { direction } => format!("resume {direction}"),
-            Decision::Quarantined { by, .. } => format!("quarantined (dead push by {by})"),
-            Decision::Remove => "remove (unsubscribed)".into(),
-            Decision::DeletedOn { host } => format!("deleted on {host}"),
-            Decision::Orphaned {
-                reason,
-                changed: false,
-            } => format!("orphaned ({reason})"),
-            Decision::Orphaned {
-                reason,
-                changed: true,
-            } => format!("orphaned, changed ({reason})"),
-            Decision::HomeRootMissing { .. } => "home root missing".into(),
-        }
-    }
-}
 
 /// What one unit's decision depends on.
 #[derive(Debug, Clone, Copy)]
@@ -200,6 +86,9 @@ pub struct Inputs<'a> {
     /// A marker on home (a dead push): another host's covering the unit
     /// quarantines it; this host's own counts only for exactly `rel`.
     pub home_marker: Option<&'a Marker>,
+    /// A directory loose unit whose baseline has usable file manifests
+    /// (rev 25): both changed, it is decided per file.
+    pub per_file: bool,
 }
 
 pub fn decide(i: Inputs<'_>) -> Decision {
@@ -218,6 +107,12 @@ pub fn decide(i: Inputs<'_>) -> Decision {
     // alone, so neither unit's resume needs the other's marker.
     let leaf_own = i.leaf_marker.filter(|m| m.rel == i.rel);
     let home_own = i.home_marker.filter(|m| m.rel == i.rel);
+    // A per-file sync of this unit was interrupted (rev 25): only this
+    // leaf's per-file marker says so (review R0-11), and it is decided per
+    // file again, never rerun whole in either direction.
+    if leaf_own.is_some_and(|m| m.per_file) {
+        return resume_per_file(&i);
+    }
     // A marker is resumed, never read as a conflict, unless the source it
     // was copying from has since vanished: rerunning it now would be a
     // whole-unit delete nobody confirmed (review F4).
@@ -272,9 +167,40 @@ pub fn decide(i: Inputs<'_>) -> Decision {
         (true, true) if i.leaf == i.home => Decision::Nothing {
             why: "both changed identically".into(),
         },
+        (true, true) if i.per_file && !i.leaf.is_empty() && !i.home.is_empty() => {
+            Decision::PerFile {
+                resumed: false,
+                conflicts: vec![],
+            }
+        }
         (true, true) => Decision::Conflict {
             why: "both changed since baseline".into(),
         },
+    }
+}
+
+/// An interrupted per-file sync of this unit: decided per file again, unless
+/// that cannot be (a side now empty, or its baseline's manifests gone),
+/// which is a conflict; the second the person may answer by taking one
+/// side's copy whole.
+fn resume_per_file(i: &Inputs<'_>) -> Decision {
+    if i.leaf.is_empty() || i.home.is_empty() {
+        return Decision::Conflict {
+            why: "an interrupted per-file sync is marked here, and one side is empty since; \
+                  restore it, or roll the sync back"
+                .into(),
+        };
+    }
+    if !i.per_file {
+        return Decision::Conflict {
+            why: "an interrupted per-file sync is marked here, and its baseline has no usable \
+                  file manifests"
+                .into(),
+        };
+    }
+    Decision::PerFile {
+        resumed: true,
+        conflicts: vec![],
     }
 }
 
@@ -289,3 +215,7 @@ mod unserved_tests;
 #[cfg(test)]
 #[path = "decide_resume_tests.rs"]
 mod resume_tests;
+
+#[cfg(test)]
+#[path = "decide_per_file_tests.rs"]
+mod per_file_tests;

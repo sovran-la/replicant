@@ -18,7 +18,9 @@ pub fn open_markers(markers: &[OpenMarker], me: &str, home: &str, st: Style) -> 
     let mut s = String::from("open markers:\n");
     for o in markers {
         let m = &o.marker;
-        let next = if m.host == me {
+        let next = if m.host == me && m.per_file {
+            "the next `replicant sync` resumes it per file".to_string()
+        } else if m.host == me {
             "the next `replicant sync` resumes it".to_string()
         } else {
             format!(
@@ -26,10 +28,14 @@ pub fn open_markers(markers: &[OpenMarker], me: &str, home: &str, st: Style) -> 
                 m.host
             )
         };
+        // A per-file sync moves both ways (rev 25): not one direction.
+        let what = match m.per_file {
+            true => "per-file sync".to_string(),
+            false => m.direction.to_string(),
+        };
         let line = format!(
-            "  {}  {} by {}, marked on {}, started {} ago; {next}",
+            "  {}  {what} by {}, marked on {}, started {} ago; {next}",
             m.rel,
-            m.direction,
             m.host,
             o.on,
             ago(o.age_secs)
@@ -111,9 +117,19 @@ pub fn synced(r: &SyncReport, list: bool, st: Style) -> String {
                 Some(id) => format!(", backup {id}"),
                 None => String::new(),
             };
+            // A unit decided per file moved both ways (rev 25).
+            let halves = match a.action.ends_with("per file") {
+                true => format!(
+                    " ({} → {}, {} ← here)",
+                    a.changes.len(),
+                    r.plan.home,
+                    a.pulled.len()
+                ),
+                false => String::new(),
+            };
             let _ = writeln!(
                 s,
-                "  {:<15} {}  {} files changed, {} deleted{resumed}{backup}, {}",
+                "  {:<15} {}  {} files changed, {} deleted{halves}{resumed}{backup}, {}",
                 a.action,
                 a.rel,
                 a.files_changed,

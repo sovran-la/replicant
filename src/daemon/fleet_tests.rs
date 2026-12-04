@@ -100,6 +100,7 @@ fn a_report_keeps_the_last_sync_until_the_next_sync() {
         started_at: 5,
         push: None,
         backup: None,
+        per_file: false,
     };
     let sync = LastSync {
         at: 9,

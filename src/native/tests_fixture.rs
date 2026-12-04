@@ -138,6 +138,7 @@ impl Fx {
             worktrees: vec![],
             ignored: vec![],
             backup: None,
+            keep_only: vec![],
         }
     }
 }

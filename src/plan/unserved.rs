@@ -132,6 +132,8 @@ pub(super) fn plan(
                 resolvable: false,
                 leaf_dirty: 0,
                 home_dirty: 0,
+                files: None,
+                unresolved: vec![],
             }
         })
         .collect();

@@ -2,7 +2,7 @@
 //! returns a string, so the rendering is tested without a terminal; colour is
 //! a flag (on when stdout is a tty), red for anything that needs a human.
 
-use crate::daemon::wire::{Enrollment, SubscribeOutcome, UnsubscribeOutcome};
+use crate::daemon::wire::Enrollment;
 use crate::decide::Decision;
 use crate::plan::{LeafStatus, Plan, PlannedUnit, Tone};
 use crate::units::UnitKind;
@@ -17,8 +17,15 @@ pub use counts::{Lines, bytes, counters, redraw, thousands};
 
 #[path = "render_sync.rs"]
 mod sync_view;
+
+#[path = "render_files.rs"]
+mod files_view;
+
+#[path = "render_subscribe.rs"]
+mod subscribe_view;
 use fleet_view::queue;
 pub use fleet_view::{fleet, log, revoked};
+pub use subscribe_view::{subscribed, unsubscribed};
 pub use sync_view::{open_markers, progress, pushes, rolled_back, synced};
 
 /// How many diff lines a unit shows without `--verbose`.
@@ -44,68 +51,6 @@ impl Style {
             s.to_string()
         }
     }
-}
-
-pub fn subscribed(o: &SubscribeOutcome) -> String {
-    let mut s = format!("requested: {}\n", o.requested.join(", "));
-    if !o.absorbed.is_empty() {
-        let _ = writeln!(
-            s,
-            "absorbed (covered by a broader path): {}",
-            o.absorbed.join(", ")
-        );
-    }
-    if o.enrolled {
-        let _ = writeln!(s, "subscribed on {}: {}", o.home, o.paths.join(", "));
-    } else {
-        let _ = writeln!(
-            s,
-            "pending on {}: {}\nThis machine is not enrolled yet. On {} run `replicant approve`; \
-             nothing is served until then.",
-            o.home,
-            o.paths.join(", "),
-            o.home
-        );
-    }
-    if !o.addresses.is_empty() {
-        let _ = writeln!(s, "{} is reached at: {}", o.home, o.addresses.join(", "));
-    }
-    if !o.replaced.is_empty() {
-        let _ = writeln!(
-            s,
-            "note: --address replaced the saved list ({}); add every address you want tried, \
-             LAN first, with one --address each",
-            o.replaced.join(", ")
-        );
-    }
-    s
-}
-
-pub fn unsubscribed(o: &UnsubscribeOutcome) -> String {
-    let mut s = String::new();
-    if !o.removed.is_empty() {
-        let _ = writeln!(s, "removed: {}", o.removed.join(", "));
-    }
-    if !o.carved.is_empty() {
-        let _ = writeln!(s, "carved out: {}", o.carved.join(", "));
-    }
-    let _ = writeln!(
-        s,
-        "now subscribed: {}",
-        if o.paths.is_empty() {
-            "nothing".into()
-        } else {
-            o.paths.join(", ")
-        }
-    );
-    if !o.except.is_empty() {
-        let _ = writeln!(s, "except: {}", o.except.join(", "));
-    }
-    s.push_str(
-        "The next sync removes unsubscribed paths from this machine, if nothing changed there \
-         since the last sync (and through guardrail 1).\n",
-    );
-    s
 }
 
 pub(super) fn head(h: &Option<String>) -> String {
@@ -192,6 +137,7 @@ pub fn unit(p: &Plan, u: &PlannedUnit, verbose: bool, st: Style) -> String {
             }
         }
     }
+    s.push_str(&files_view::files(p, u, verbose, st));
     s
 }
 

@@ -147,7 +147,7 @@ impl Transfer {
     /// Pull: home sends what the leaf asks for; the leaf writes it.
     pub(super) fn pull(&self, env: &Env<'_>, d: &Diffed, done: &mut Done) -> Result<()> {
         let c = &d.changes;
-        let backup = self.backup.clone().map(Backup::new);
+        let backup = (self.backup.clone()).map(|d| Backup::new(d).only(self.keep_only.clone()));
         let rx = Receiver::open(&self.leaf_path, self.is_file, None, backup)?.expecting(&d.target);
         for e in &c.open {
             rx.mkdir(e)?;

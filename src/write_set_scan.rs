@@ -42,6 +42,9 @@ pub(super) const PATTERNS: &[&str] = &[
     // `local::copy_listed(` and `Self::delete_listed(` included.
     ".apply(",
     "::apply(",
+    // One half of a unit decided per file (rev 25), both spellings.
+    ".apply_half(",
+    "::apply_half(",
     "copy_listed(",
     "delete_listed(",
     // libc calls that write (review A4).

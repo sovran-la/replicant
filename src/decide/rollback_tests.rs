@@ -49,6 +49,14 @@ fn whatever_would_write_the_leaf_is_held_as_a_blocking_conflict() {
         Decision::DeletedOn {
             host: "home".into(),
         },
+        Decision::PerFile {
+            resumed: false,
+            conflicts: vec![],
+        },
+        Decision::PerFile {
+            resumed: true,
+            conflicts: vec![],
+        },
     ] {
         let got = held(d.clone(), &p("pushed"), &p("restored"), Some(&r), false);
         let Decision::Conflict { why } = &got else {
@@ -199,5 +207,27 @@ fn accepted_agreeing_or_never_rolled_back_is_the_tables_decision() {
     assert_eq!(
         held(Decision::Pull, &p("a"), &p("b"), None, false),
         Decision::Pull
+    );
+}
+
+/// Rev 25: accepting a rollback of a unit decided per file decides it per
+/// file against home's restored copy; the question says so.
+#[test]
+fn a_held_per_file_unit_says_what_accepting_does() {
+    let d = Decision::PerFile {
+        resumed: false,
+        conflicts: vec![],
+    };
+    let got = held(d.clone(), &p("pushed"), &p("restored"), Some(&rb()), false);
+    let Decision::Conflict { why } = &got else {
+        panic!("{got:?}");
+    };
+    assert!(
+        why.ends_with("decides it per file against home's restored copy"),
+        "{why}"
+    );
+    assert_eq!(
+        held(d.clone(), &p("pushed"), &p("restored"), Some(&rb()), true),
+        d
     );
 }

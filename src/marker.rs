@@ -52,7 +52,16 @@ pub struct Marker {
     /// other transfer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup: Option<std::path::PathBuf>,
+    /// A loose unit synced per file (rev 25), both ways: written on this
+    /// leaf only, as [`PER_FILE_VERSION`], so a build that would resume it
+    /// whole in one direction refuses it instead. Its resume decides the
+    /// unit per file again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub per_file: bool,
 }
+
+/// The record version of a per-file marker: 0.4.14 reads only 1.
+pub const PER_FILE_VERSION: u32 = 2;
 
 impl Record for Marker {
     fn rel(&self) -> &str {
@@ -60,6 +69,9 @@ impl Record for Marker {
     }
     fn version(&self) -> u32 {
         self.version
+    }
+    fn accepts(v: u32) -> bool {
+        v == crate::record::RECORD_VERSION || v == PER_FILE_VERSION
     }
 }
 
@@ -97,6 +109,7 @@ mod tests {
             started_at: 1,
             push: None,
             backup: None,
+            per_file: false,
         }
     }
 
@@ -119,6 +132,64 @@ mod tests {
         assert_eq!(all, vec![m("work/a")]);
         assert_eq!(covering(&all, "work/a/x"), Some(&all[0]));
         assert_eq!(covering(&all, "work/b"), None);
+    }
+
+    #[test]
+    fn a_per_file_marker_is_version_2_and_read_back() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = store(tmp.path());
+        let pf = Marker {
+            version: PER_FILE_VERSION,
+            per_file: true,
+            ..m("work")
+        };
+        s.put(&pf).unwrap();
+        assert_eq!(s.all::<Marker>().unwrap(), vec![pf.clone()]);
+        let text = std::fs::read_to_string(
+            std::fs::read_dir(tmp.path().join("markers"))
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .path(),
+        )
+        .unwrap();
+        assert!(text.contains("\"per_file\": true"), "{text}");
+        assert!(text.contains("\"version\": 2"), "{text}");
+    }
+
+    /// 0.4.14's reader (one version, 1) refuses a per-file marker rather
+    /// than resume it whole; and a whole marker still carries no new field.
+    #[test]
+    fn a_reader_of_version_1_only_refuses_a_per_file_marker() {
+        #[derive(Debug, serde::Serialize, serde::Deserialize)]
+        struct Old(Marker);
+        impl Record for Old {
+            fn rel(&self) -> &str {
+                &self.0.rel
+            }
+            fn version(&self) -> u32 {
+                self.0.version
+            }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let s = store(tmp.path());
+        s.put(&Marker {
+            version: PER_FILE_VERSION,
+            per_file: true,
+            ..m("work")
+        })
+        .unwrap();
+        let err = s.all::<Old>().unwrap_err().to_string();
+        assert!(err.contains("record version 2"), "{err}");
+        let whole = serde_json::to_string(&m("work")).unwrap();
+        assert!(!whole.contains("per_file"), "{whole}");
+        let three = Marker {
+            version: 3,
+            ..m("work/x")
+        };
+        s.put(&three).unwrap();
+        assert!(s.get::<Marker>("work/x").is_err(), "an unknown version");
     }
 
     #[test]

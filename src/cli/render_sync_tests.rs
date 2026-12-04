@@ -40,6 +40,7 @@ fn unit(rel: &str, action: &str, resumed: bool) -> AppliedUnit {
         deleted: 1,
         push: None,
         backup: None,
+        pulled: vec![],
         elapsed_ms: 1_400,
     }
 }
@@ -132,6 +133,7 @@ fn open(rel: &str, host: &str, on: &str, age: u64, alert: bool) -> OpenMarker {
             started_at: 1,
             push: None,
             backup: None,
+            per_file: false,
         },
         on: on.into(),
         age_secs: age,

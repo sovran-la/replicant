@@ -9,11 +9,13 @@
 //! comparing each side only with its own past makes the table correct even
 //! where it is not (a stat-only difference, a filesystem that rounds mtimes).
 
+use crate::Result;
+use crate::baseline_files::{self, Sides};
 use crate::record::{Record, Store};
 use crate::state::UnitState;
 use crate::units::UnitKind;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Baseline {
@@ -37,6 +39,27 @@ impl Record for Baseline {
 /// A leaf's baselines: `state/baselines/`.
 pub fn store(state_dir: &std::path::Path) -> Store {
     Store::at(PathBuf::from(state_dir).join("baselines"))
+}
+
+/// Write `b`, with its sidecar when there is one (rev 25): the sidecar first
+/// under its own name, then the baseline, then the unit's other sidecars
+/// go. Without one, the unit's sidecars go after the baseline: none of
+/// them is this baseline's.
+pub fn put_with_files(state_dir: &Path, b: &Baseline, files: Option<&Sides>) -> Result<()> {
+    if let Some(sides) = files {
+        baseline_files::write(state_dir, b, sides)?;
+    }
+    store(state_dir).put(b)?;
+    match files {
+        Some(_) => baseline_files::prune(state_dir, b),
+        None => baseline_files::drop_all(state_dir, &b.rel),
+    }
+}
+
+/// Remove `rel`'s baseline, and its sidecars with it.
+pub fn remove(state_dir: &Path, rel: &str) -> Result<()> {
+    store(state_dir).delete(rel)?;
+    baseline_files::drop_all(state_dir, rel)
 }
 
 #[cfg(test)]

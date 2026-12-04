@@ -36,6 +36,7 @@ fn take(rel: &str, take: Take) -> SyncOpts {
         resolve: vec![Resolution {
             rel: rel.into(),
             take,
+            path: None,
         }],
         ..Default::default()
     }
@@ -101,6 +102,7 @@ fn taking_this_copy_pushes_it_and_home_keeps_its_own_in_the_push_backup() {
         let answer = [Resolution {
             rel: "work/r".into(),
             take: Take::Leaf,
+            path: None,
         }];
         let ctx = LeafCtx {
             resolve: &answer,

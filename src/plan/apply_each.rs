@@ -6,7 +6,7 @@
 
 use super::super::{AppliedUnit, Outcome, Progress, ProgressEvent, Stash, UnitOutcome};
 use super::plan_step::{Step, step};
-use super::{Done, adopt, failed, transfer};
+use super::{Done, adopt, failed, files, transfer};
 use crate::baseline::{self, Baseline};
 use crate::marker::Direction;
 use crate::plan::lease::Watch;
@@ -32,7 +32,13 @@ pub(in crate::plan) fn apply_all(
     let mut work = Vec::new();
     for (i, u) in p.plan.units.iter().enumerate() {
         match store.get::<Baseline>(&u.rel) {
-            Ok(b) => match step(ctx, u, p.transfers[i].as_ref(), b.as_ref()) {
+            Ok(b) => match step(
+                ctx,
+                u,
+                p.transfers[i].as_ref(),
+                p.files[i].as_ref(),
+                b.as_ref(),
+            ) {
                 Step::Skip => {}
                 s => work.push((u, Ok(s))),
             },
@@ -50,8 +56,9 @@ pub(in crate::plan) fn apply_all(
         };
         let (action, direction) = match &s {
             Step::Transfer { t, action, .. } => (*action, Some(t.xfer.direction)),
-            Step::Adopt => ("adopt", None),
+            Step::Adopt(_) => ("adopt", None),
             Step::Forget => ("forget", None),
+            Step::Files { .. } => ("per file", None),
             Step::Skip => unreachable!("skipped units are not in the work"),
         };
         progress.emit(ProgressEvent::UnitStarted {
@@ -65,10 +72,14 @@ pub(in crate::plan) fn apply_all(
         // The announcement blocks while the CLI does not read (suspended,
         // its terminal paused) and raises the abort if the CLI is gone: an
         // abort raised meanwhile stops this unit before any of it is written.
+        let ops = Ops::new(link, ctx, watch.id(), watch.abort(), p.streams);
         let r = match s {
             _ if watch.abort().raised() => Ok(Done::Stopped(stopped_before(u, watch))),
-            Step::Adopt => adopt(link, ctx, watch, u, false).map(Done::Ran),
-            Step::Forget => adopt(link, ctx, watch, u, true).map(Done::Ran),
+            Step::Adopt(f) => files::adopted(&ops, f)
+                .and_then(|sides| adopt(link, ctx, watch, u, false, sides.as_ref()))
+                .map(Done::Ran),
+            Step::Forget => adopt(link, ctx, watch, u, true, None).map(Done::Ran),
+            Step::Files { f, resumed } => files::apply(&ops, watch, p, u, f, resumed, started),
             Step::Transfer {
                 t,
                 action,

@@ -17,6 +17,7 @@ fn marker(rel: &str, host: &str, at: u64, push: Option<&str>) -> Marker {
         started_at: at,
         push: push.map(String::from),
         backup: None,
+        per_file: false,
     }
 }
 

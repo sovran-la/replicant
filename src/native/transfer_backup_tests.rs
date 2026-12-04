@@ -3,6 +3,7 @@
 //! also for a push whose leaf died before it reported anything.
 
 use super::*;
+use crate::changes::ChangeKind;
 use crate::native::tests_fixture::{Fault, Faulty, Fx, manifest, run, tree};
 use crate::testutil::{fingerprint, write};
 use std::os::unix::fs::PermissionsExt;

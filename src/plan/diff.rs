@@ -2,8 +2,10 @@
 //! diff of both sides' manifests), and guardrails 1, 3, 4 and 5 against what
 //! it reports.
 
+use super::diff_files::{self, PlannedFiles};
+use super::diff_xfer::Scope;
 use super::dirty;
-use super::xfer::{Ops, PlannedXfer, Xfer};
+use super::xfer::{Ops, PlannedXfer};
 use super::{DiffSummary, PlannedUnit, leaf_case_insensitive};
 use crate::baseline::Baseline;
 use crate::changes::{ChangeKind, Itemized};
@@ -79,10 +81,14 @@ pub(super) fn diff_direction(me: &str, d: &Decision) -> Option<Direction> {
     }
 }
 
+/// Each unit's planned whole transfer, and each per-file unit's halves.
+pub(super) type Dried = (Vec<Option<PlannedXfer>>, Vec<Option<PlannedFiles>>);
+
 /// Fill `diff` and `refusals` on every unit that would move, and return the
 /// transfer each one's dry run used and the target it saw (index-aligned;
 /// `None` for the rest): apply runs exactly those, without `--dry-run`, and
-/// holds them to that target.
+/// holds them to that target. A unit decided per file has its two halves'
+/// in the second list instead.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run(
     ops: &Ops<'_>,
@@ -93,20 +99,34 @@ pub(super) fn run(
     planned: &mut [PlannedUnit],
     leaf_markers: &[Marker],
     baselines: &[Baseline],
-) -> Result<Vec<Option<PlannedXfer>>> {
+) -> Result<Dried> {
     let ctx = ops.ctx;
     let mut worktrees = found.worktrees();
     worktrees.extend(snap.worktrees.iter().cloned());
     let sub_rels: Vec<String> = snap.specs.iter().map(|s| s.rel.clone()).collect();
     let excepts: Vec<String> = snap.specs.iter().flat_map(|s| s.except.clone()).collect();
     let unserved: Vec<SubSpec> = snap.unserved.iter().map(|u| u.spec.clone()).collect();
+    let scope = Scope {
+        snap,
+        union,
+        worktrees: &worktrees,
+        unserved: &unserved,
+    };
     let jobs: Vec<usize> = (0..planned.len())
         .filter(|i| diff_direction(ctx.me, &planned[*i].decision).is_some())
         .collect();
 
     let mut transfers = vec![None; planned.len()];
+    let files = diff_files::run(
+        ops,
+        &scope,
+        leaf_units,
+        planned,
+        leaf_markers,
+        (&sub_rels, &excepts),
+    )?;
     if jobs.is_empty() {
-        return Ok(transfers);
+        return Ok((transfers, files));
     }
     let results = state::parallel_map(
         &jobs,
@@ -122,57 +142,20 @@ pub(super) fn run(
                 .units
                 .iter()
                 .find(|u| u.rel == p.rel && u.kind == p.kind);
-            // A unit home no longer serves keeps the excludes home reports
-            // for it, so removing a loose unit spares the repos inside it.
-            let spec = spec_for(&snap.specs, &p.rel).or_else(|| spec_for(&unserved, &p.rel));
-            let excludes = match spec {
-                Some(s) => units::excludes(s, &p.rel, p.kind, union, &worktrees)?,
-                None => crate::exclude::Excludes::for_root(&[])?,
-            };
             // The leaf's copy a removal would delete, looked at before the
             // dry run so its ignored files are spared like any target's.
             let removed = match remove {
                 true => remove_target(p)?,
                 false => None,
             };
-            // Git-ignored paths on either side never move: the source's are
-            // not sent, the target's are not deleted for being absent.
-            let ignored: Vec<String> = l
-                .into_iter()
-                .chain(h)
-                .chain(removed.as_ref())
-                .flat_map(|u| u.ignored.iter().cloned())
-                .collect();
-            let excludes = units::with_ignored(excludes, &ignored);
-            let (source, target) = match direction {
-                Direction::Pull => (h, l),
-                Direction::Push => (l, h),
+            let transfer = scope.xfer(p, l, h, removed.as_ref(), direction)?;
+            let source = match direction {
+                Direction::Pull => h,
+                Direction::Push => l,
             };
-            let is_file = l.is_some_and(|u| u.is_file)
-                || h.is_some_and(|u| u.is_file)
-                || (remove && p.leaf_path.is_file());
-            let source_absent = remove || source.is_none_or(|u| u.state.is_empty());
-            let within = |v: &[String]| -> Vec<String> {
-                v.iter()
-                    .filter(|r| paths::is_within(r, &p.rel))
-                    .cloned()
-                    .collect()
-            };
-            let transfer = Xfer {
-                direction,
-                rel: p.rel.clone(),
-                kind: p.kind,
-                leaf_path: p.leaf_path.clone(),
-                is_file,
-                source_absent,
-                excludes,
-                union: match p.kind {
-                    units::UnitKind::Loose => within(union),
-                    units::UnitKind::Repo => vec![],
-                },
-                worktrees: within(&worktrees),
-                ignored,
-                backup: None,
+            let target = match direction {
+                Direction::Pull => l,
+                Direction::Push => h,
             };
             let Diffed {
                 itemized: it,
@@ -224,7 +207,7 @@ pub(super) fn run(
         planned[i].refusals = refusals;
         transfers[i] = Some(transfer);
     }
-    Ok(transfers)
+    Ok((transfers, files))
 }
 
 /// The leaf paths `it` would delete or replace that changed after `since`
@@ -235,7 +218,12 @@ pub(super) fn run(
 /// Directories are left out: their times move whenever an interrupted transfer
 /// wrote into them, and their contents are itemized path by path. A repo's
 /// `.git` is not: a commit made since moves its refs.
-fn changed_since(p: &PlannedUnit, is_file: bool, it: &Itemized, since: u64) -> Vec<String> {
+pub(super) fn changed_since(
+    p: &PlannedUnit,
+    is_file: bool,
+    it: &Itemized,
+    since: u64,
+) -> Vec<String> {
     let since_ns = i128::from(since) * 1_000_000_000;
     it.changes
         .iter()

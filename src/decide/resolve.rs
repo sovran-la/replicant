@@ -38,11 +38,15 @@ impl Take {
     }
 }
 
-/// One answer to a conflict: unit `rel` takes `take`'s copy.
+/// One answer to a conflict: unit `rel` takes `take`'s copy; with `path`,
+/// of that one file of a unit decided per file (rev 25).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Resolution {
     pub rel: String,
     pub take: Take,
+    /// Relative to the unit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
 }
 
 /// What [`resolvable`] looks at.
@@ -60,11 +64,15 @@ pub struct Resolvable<'a> {
 }
 
 /// Whether the person may resolve this unit by taking one side's copy.
+/// An interrupted per-file sync (rev 25) whose unit cannot be decided per
+/// file again is one: its baseline's manifests are gone, and taking one
+/// side whole is the only way on.
 pub fn resolvable(r: Resolvable<'_>) -> bool {
+    let per_file = r.leaf_marker.is_some_and(|m| m.rel == r.rel && m.per_file);
     matches!(r.table, super::Decision::Conflict { .. })
         && r.held == r.table
-        && r.leaf_marker.is_none_or(|m| m.rel != r.rel)
-        && r.home_marker.is_none_or(|m| m.rel != r.rel)
+        && (per_file || r.leaf_marker.is_none_or(|m| m.rel != r.rel))
+        && (per_file || r.home_marker.is_none_or(|m| m.rel != r.rel))
         && !r.leaf.is_empty()
         && !r.home.is_empty()
 }

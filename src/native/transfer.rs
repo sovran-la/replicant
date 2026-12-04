@@ -8,14 +8,13 @@
 use super::manifest::Manifest;
 use super::{ChangeList, diff, itemize};
 use crate::abort::Abort;
-use crate::changes::{ChangeKind, Itemized};
+use crate::changes::Itemized;
 use crate::daemon::wire::{HomeReply, HomeRequest};
 use crate::exclude::Excludes;
 use crate::marker::Direction;
 use crate::plan::HomeLink;
 use crate::units::UnitKind;
 use crate::{Error, Result};
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -48,6 +47,11 @@ pub struct Transfer {
     /// conflict's (rev 22). `None`: a pull held to the target it saw
     /// instead, the leaf's usual way. Set at apply, never by a dry run.
     pub backup: Option<PathBuf>,
+    /// With a `backup`, only these paths (and what lies under them) go into
+    /// it, the rest of the pull held to its target as usual: the files a
+    /// person took home's copy of in a unit decided per file (rev 25).
+    /// Empty: everything the pull replaces or deletes is kept.
+    pub keep_only: Vec<String>,
 }
 
 /// Live counts of a unit's sends.
@@ -99,6 +103,9 @@ pub struct Ran {
     pub failure: Option<String>,
     /// It was stopped by its abort.
     pub stopped: bool,
+    /// The (source, target) manifests its verification read, once it
+    /// passed: what a loose unit's baseline records (rev 25).
+    pub verified: Option<Box<(Manifest, Manifest)>>,
 }
 
 impl Ran {
@@ -172,6 +179,16 @@ impl Transfer {
 
     /// Carry `d` (this transfer's fresh dry run) out, then verify.
     pub fn apply(&self, env: &Env<'_>, d: &Diffed) -> Ran {
+        self.carry(env, d, true)
+    }
+
+    /// Carry out one half of a unit decided per file (rev 25): `d` makes
+    /// the target only partly the source, so the unit verifies it, not this.
+    pub fn apply_half(&self, env: &Env<'_>, d: &Diffed) -> Ran {
+        self.carry(env, d, false)
+    }
+
+    fn carry(&self, env: &Env<'_>, d: &Diffed, verify: bool) -> Ran {
         let mut done = Done::default();
         let r = match self.direction {
             Direction::Push => self.push(env, d, &mut done),
@@ -179,9 +196,13 @@ impl Transfer {
         };
         let r = r.and_then(|()| match env.abort.raised() {
             true => Err(Error::Transfer("stopped".into())),
-            false => self.verify(env),
+            false if verify => self.verify(env).map(Some),
+            false => Ok(None),
         });
+        let verified = r.as_ref().ok().cloned().flatten().map(Box::new);
+        let r = r.map(|_| ());
         Ran {
+            verified,
             itemized: done.itemized(d),
             stopped: r.is_err() && env.abort.raised(),
             failure: r.err().map(|e| match env.abort.why() {
@@ -192,12 +213,13 @@ impl Transfer {
     }
 
     /// The target must now be the source, but for directories holding what
-    /// the unit does not sync, which no transfer deletes.
-    fn verify(&self, env: &Env<'_>) -> Result<()> {
+    /// the unit does not sync, which no transfer deletes. Returns both
+    /// sides as it read them.
+    fn verify(&self, env: &Env<'_>) -> Result<(Manifest, Manifest)> {
         let (source, target) = self.manifests(env)?;
         let left = diff(&source, &target);
         if left.only_kept_dirs() {
-            return Ok(());
+            return Ok((source, target));
         }
         let it = itemize(&left, &target);
         let some: Vec<String> = it.changes.iter().take(5).map(|c| c.path.clone()).collect();
@@ -210,64 +232,10 @@ impl Transfer {
     }
 }
 
-/// The unit's notes: what the walks left out as sockets, FIFOs and devices.
-fn skipped_notes(source: &Manifest, target: &Manifest) -> Vec<String> {
-    let mut all: Vec<&str> = source
-        .skipped
-        .iter()
-        .chain(&target.skipped)
-        .map(String::as_str)
-        .collect();
-    all.sort_unstable();
-    all.dedup();
-    if all.is_empty() {
-        return vec![];
-    }
-    let some: Vec<&str> = all.iter().take(5).copied().collect();
-    let more = match all.len() > some.len() {
-        true => ", …",
-        false => "",
-    };
-    vec![format!(
-        "{} sockets, FIFOs or devices skipped, not synced: {}{more}",
-        all.len(),
-        some.join(", ")
-    )]
-}
-
-/// Which parts of a transfer were carried out.
-#[derive(Debug, Default)]
-pub(super) struct Done {
-    /// Kind changes and directories.
-    pub first: bool,
-    /// Files and links renamed into place.
-    pub sent: HashSet<String>,
-    /// Deletions.
-    pub deleted: bool,
-}
-
-impl Done {
-    /// The dry run's lines for what was done.
-    fn itemized(&self, d: &Diffed) -> Itemized {
-        let replaced: HashSet<&str> = d.changes.replace.iter().map(|(p, _)| p.as_str()).collect();
-        let changes = d
-            .itemized
-            .changes
-            .iter()
-            .filter(|c| match c.kind {
-                ChangeKind::Delete if replaced.contains(c.path.as_str()) => self.first,
-                ChangeKind::Delete => self.deleted,
-                _ if c.is_dir => self.first,
-                _ => self.sent.contains(&c.path),
-            })
-            .cloned()
-            .collect();
-        Itemized {
-            changes,
-            notes: d.itemized.notes.clone(),
-        }
-    }
-}
+#[path = "transfer_done.rs"]
+mod done;
+use done::Done;
+pub(crate) use done::skipped_notes;
 
 #[cfg(test)]
 #[path = "transfer_tests.rs"]

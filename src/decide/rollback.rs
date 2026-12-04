@@ -9,7 +9,7 @@
 //! ```text
 //! rolled back push of mine, leaf != home:
 //!   pull, resume pull, deleted on home,
-//!   remove (unsubscribed)              → conflict "home rolled back your push"
+//!   per file, remove (unsubscribed)    → conflict "home rolled back your push"
 //!   conflict                           → the same conflict, saying both
 //!   anything else (a push, nothing)    → as the table says; the leaf is not
 //!                                        written
@@ -66,6 +66,7 @@ pub fn hold_rolled_back(d: Decision, h: Held<'_>) -> Decision {
     };
     let accepting = match d {
         Decision::Remove => "lets the removal delete the leaf's copy",
+        Decision::PerFile { .. } => "decides it per file against home's restored copy",
         _ => "takes home's copy over the leaf's",
     };
     let why = format!(
@@ -80,6 +81,7 @@ pub fn hold_rolled_back(d: Decision, h: Held<'_>) -> Decision {
     match d {
         Decision::Pull
         | Decision::Remove
+        | Decision::PerFile { .. }
         | Decision::Resume {
             direction: Direction::Pull,
         } => Decision::Conflict { why },

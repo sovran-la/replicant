@@ -97,6 +97,7 @@ fn a_run_an_open_marker_names_is_never_swept() {
             started_at: NOW - (KEEP_DAYS + 30) * DAY,
             push: None,
             backup: Some(held.clone()),
+            per_file: false,
         })
         .unwrap();
     assert_eq!(b.sweep(), 0);

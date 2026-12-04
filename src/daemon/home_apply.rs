@@ -224,6 +224,7 @@ impl Home {
                 started_at: crate::now_secs(),
                 push: None,
                 backup: None,
+                per_file: false,
             })
         })?;
         Ok(push)

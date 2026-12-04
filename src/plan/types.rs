@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiffSummary {
     pub files_changed: usize,
     pub deleted: usize,
@@ -48,6 +48,15 @@ pub struct PlannedUnit {
     pub leaf_dirty: usize,
     #[serde(default)]
     pub home_dirty: usize,
+    /// A unit decided per file (rev 25): its two halves, filled by the dry
+    /// run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<FilePlan>,
+    /// Paths of this unit a sync left unresolved by a skipped file
+    /// conflict, as its baseline's sidecar recorded them: red in `status`
+    /// (review R0-06).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unresolved: Vec<String>,
 }
 
 impl PlannedUnit {
@@ -145,97 +154,6 @@ impl Plan {
     pub fn applies_anything(&self) -> bool {
         !self.refused.is_empty() || self.units.iter().any(|u| u.decision.applies())
     }
-
-    /// What a person confirms, hashed: per unit its path, kind, decision
-    /// (direction, deletion, removal, conflict, resume…), refusals, and the
-    /// set of paths its dry run would delete on the target; and the refused
-    /// subscriptions. A `sync` confirmed against a plan applies only if its
-    /// own plan, made again at apply time, has the same digest.
-    ///
-    /// Neither side's [`UnitState`] nor the dry run's creates and updates
-    /// count. The person confirmed what each unit will do, not the bytes it
-    /// will carry: a push or pull copies whatever is there when it runs, and
-    /// on a live tree something (an editor's autosave, `.DS_Store`, a `git
-    /// status` rewriting an index) touches a file in the seconds between the
-    /// plan shown and the `y`. Deletions are different: what would be lost
-    /// is what the person agreed to lose, so one path more or fewer stops
-    /// the sync. Timings do not count.
-    pub fn digest(&self) -> String {
-        use sha2::{Digest, Sha256};
-        let shape: Vec<_> = self
-            .units
-            .iter()
-            .map(|u| {
-                let mut deletes: Vec<&str> = u
-                    .diff
-                    .iter()
-                    .flat_map(|d| &d.changes)
-                    .filter_map(|c| c.strip_prefix("- "))
-                    .collect();
-                deletes.sort_unstable();
-                (&u.rel, u.kind, &u.decision, &u.refusals, deletes)
-            })
-            .collect();
-        let text = serde_json::to_string(&(shape, &self.refused)).unwrap_or_default();
-        Sha256::digest(text.as_bytes())
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect()
-    }
-
-    /// One line per direction, as PLAN.md's `sync` prints it:
-    /// `push → thistledown: 3 repos, 41 files changed, 0 deleted`.
-    pub fn summary(&self) -> Vec<String> {
-        // (units, repos, files changed, deleted) per decision kind.
-        let mut by: BTreeMap<&str, (usize, usize, usize, usize)> = BTreeMap::new();
-        for u in &self.units {
-            let k = key_of(&u.decision);
-            if k == "nothing" {
-                continue;
-            }
-            let e = by.entry(k).or_default();
-            e.0 += 1;
-            e.1 += usize::from(u.kind == UnitKind::Repo);
-            if let Some(d) = &u.diff {
-                e.2 += d.files_changed;
-                e.3 += d.deleted;
-            }
-        }
-        if by.is_empty() {
-            return vec![format!("nothing to do with {}", self.home)];
-        }
-        by.into_iter()
-            .map(|(k, (n, repos, files, del))| match k {
-                "pull ←" | "push →" if self.dry_run => {
-                    format!(
-                        "{k} {}: {repos} repos, {files} files changed, {del} deleted",
-                        self.home
-                    )
-                }
-                _ => format!("{k}: {n} units"),
-            })
-            .collect()
-    }
-}
-
-fn key_of(d: &Decision) -> &'static str {
-    match d {
-        Decision::Pull
-        | Decision::Resolved {
-            take: crate::decide::Take::Home,
-        }
-        | Decision::Resume {
-            direction: crate::marker::Direction::Pull,
-        } => "pull ←",
-        Decision::Push | Decision::Resume { .. } | Decision::Resolved { .. } => "push →",
-        Decision::Remove => "remove",
-        Decision::DeletedOn { .. } => "deleted, needs confirmation",
-        Decision::Orphaned { .. } => "orphaned, not served",
-        Decision::HomeRootMissing { .. } => "home root missing",
-        Decision::Conflict { .. } => "conflict",
-        Decision::Quarantined { .. } => "quarantined",
-        Decision::Nothing { .. } => "nothing",
-    }
 }
 
 /// What `replicant status` shows on a leaf.
@@ -255,6 +173,12 @@ pub struct LeafStatus {
     #[serde(default)]
     pub markers: Vec<super::OpenMarker>,
 }
+
+#[path = "types_digest.rs"]
+mod digest;
+#[path = "types_files.rs"]
+mod files;
+pub use files::{ConflictSides, FilePlan};
 
 #[cfg(test)]
 #[path = "types_tests.rs"]

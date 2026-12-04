@@ -14,7 +14,10 @@ mod ctx;
 pub use ctx::LeafCtx;
 mod decide_all;
 mod diff;
+mod diff_files;
+mod diff_xfer;
 mod dirty;
+mod files_record;
 mod lease;
 mod open;
 pub mod progress;
@@ -25,7 +28,9 @@ pub mod xfer;
 
 pub use open::{OpenMarker, open_markers};
 pub(crate) use report::report;
-pub use types::{DiffSummary, LeafStatus, Plan, PlannedUnit, Timings, Tone};
+pub use types::{
+    ConflictSides, DiffSummary, FilePlan, LeafStatus, Plan, PlannedUnit, Timings, Tone,
+};
 pub use xfer::Plane;
 
 use crate::baseline::{self, Baseline};
@@ -97,6 +102,8 @@ impl Mode {
 pub(crate) struct Planned<'a> {
     pub plan: &'a Plan,
     pub transfers: &'a [Option<xfer::PlannedXfer>],
+    /// The halves of each unit decided per file (rev 25), index-aligned.
+    pub files: &'a [Option<diff_files::PlannedFiles>],
     pub union: &'a [String],
     pub snap: &'a HomeSnapshot,
     /// Data connections per unit: the lower of both sides' `streams`.
@@ -222,6 +229,7 @@ pub(crate) fn run<T>(
         planned.sort_by(|a, b| a.rel.cmp(&b.rel).then(a.kind.cmp(&b.kind)));
         t.leaf_state_ms = ms(started);
         let mut transfers = vec![None; planned.len()];
+        let mut files = vec![None; planned.len()];
         if dry_run {
             // Do not start a dry run on a lease that is already gone.
             watch.check()?;
@@ -230,7 +238,7 @@ pub(crate) fn run<T>(
             union.sort();
             union.dedup();
             let ops = xfer::Ops::new(link, ctx, watch.id(), watch.abort(), streams);
-            transfers = diff::run(
+            (transfers, files) = diff::run(
                 &ops,
                 &snap,
                 &found,
@@ -256,6 +264,7 @@ pub(crate) fn run<T>(
             Planned {
                 plan: &plan,
                 transfers: &transfers,
+                files: &files,
                 union: &union,
                 snap: &snap,
                 streams,

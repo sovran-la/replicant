@@ -4,13 +4,17 @@
 use super::super::AppliedUnit;
 use super::expect_done;
 use crate::baseline::{self, Baseline};
+use crate::baseline_files::Sides;
 use crate::daemon::wire::{HomeReply, HomeRequest};
 use crate::decide::Decision;
 use crate::marker::Direction;
 use crate::plan::lease::Watch;
 use crate::plan::xfer::Applied;
+use crate::plan::xfer::Xfer;
 use crate::plan::{HomeLink, LeafCtx, Planned, PlannedUnit, diff};
 use crate::record::RECORD_VERSION;
+use crate::state::UnitState;
+use crate::units::UnitKind;
 use crate::{Error, Result, paths, units};
 
 /// The baseline after a transfer: the source as planned, the target hashed
@@ -23,38 +27,9 @@ pub(super) fn after(
     direction: Direction,
     lease: u64,
 ) -> Result<Baseline> {
-    let within: Vec<String> = p
-        .union
-        .iter()
-        .filter(|r| paths::is_within(r, &u.rel))
-        .cloned()
-        .collect();
     let (leaf, home) = match direction {
-        Direction::Pull => {
-            let spec = diff::spec_for(&p.snap.specs, &u.rel).ok_or_else(|| {
-                Error::Refused(format!(
-                    "{} is not under any subscription home serves",
-                    u.rel
-                ))
-            })?;
-            let sub_abs = ctx.cfg.local_path(&spec.rel, ctx.home_dir);
-            let now = units::rehash(spec, &sub_abs, &u.rel, u.kind, &within)?;
-            (now.state, u.home.clone())
-        }
-        Direction::Push => {
-            let reply = link.call(HomeRequest::Rehash {
-                lease,
-                rel: u.rel.clone(),
-                kind: u.kind,
-                union: within,
-            })?;
-            let HomeReply::Rehashed { state } = reply else {
-                return Err(Error::Remote(format!(
-                    "unexpected reply to rehash: {reply:?}"
-                )));
-            };
-            (u.leaf.clone(), state)
-        }
+        Direction::Pull => (rehash_leaf(ctx, p, u)?, u.home.clone()),
+        Direction::Push => (u.leaf.clone(), rehash_home(link, p, u, lease)?),
     };
     Ok(Baseline {
         version: RECORD_VERSION,
@@ -66,6 +41,66 @@ pub(super) fn after(
     })
 }
 
+fn within(p: &Planned<'_>, u: &PlannedUnit) -> Vec<String> {
+    p.union
+        .iter()
+        .filter(|r| paths::is_within(r, &u.rel))
+        .cloned()
+        .collect()
+}
+
+/// This leaf's side of `u` hashed again, as the plan hashes it.
+pub(super) fn rehash_leaf(ctx: LeafCtx<'_>, p: &Planned<'_>, u: &PlannedUnit) -> Result<UnitState> {
+    let spec = diff::spec_for(&p.snap.specs, &u.rel).ok_or_else(|| {
+        Error::Refused(format!(
+            "{} is not under any subscription home serves",
+            u.rel
+        ))
+    })?;
+    let sub_abs = ctx.cfg.local_path(&spec.rel, ctx.home_dir);
+    Ok(units::rehash(spec, &sub_abs, &u.rel, u.kind, &within(p, u))?.state)
+}
+
+/// Home's side of `u` hashed again by home.
+pub(super) fn rehash_home(
+    link: &dyn HomeLink,
+    p: &Planned<'_>,
+    u: &PlannedUnit,
+    lease: u64,
+) -> Result<UnitState> {
+    let reply = link.call(HomeRequest::Rehash {
+        lease,
+        rel: u.rel.clone(),
+        kind: u.kind,
+        union: within(p, u),
+    })?;
+    let HomeReply::Rehashed { state } = reply else {
+        return Err(Error::Remote(format!(
+            "unexpected reply to rehash: {reply:?}"
+        )));
+    };
+    Ok(state)
+}
+
+/// What a whole transfer of a directory loose unit leaves beside its
+/// baseline (rev 25): both sides as its verification read them, so the
+/// unit's next both-changed sync is decided per file.
+pub(super) fn whole_files(u: &PlannedUnit, x: &Xfer, ran: &Applied) -> Option<Sides> {
+    if u.kind != UnitKind::Loose || x.is_file {
+        return None;
+    }
+    let (source, target) = ran.verified.as_deref()?;
+    let (leaf, home) = match x.direction {
+        Direction::Push => (source, target),
+        Direction::Pull => (target, source),
+    };
+    Some(Sides {
+        leaf: leaf.entries.clone(),
+        home: home.entries.clone(),
+        unresolved: vec![],
+    })
+}
+
 /// Both sides already hold the same thing: that is the baseline. Or, with
 /// `forget`, neither holds anything any more: the baseline goes.
 pub(super) fn adopt(
@@ -74,6 +109,7 @@ pub(super) fn adopt(
     watch: &Watch,
     u: &PlannedUnit,
     forget: bool,
+    files: Option<&Sides>,
 ) -> Result<AppliedUnit> {
     watch.check()?;
     let b = (!forget).then(|| Baseline {
@@ -93,10 +129,9 @@ pub(super) fn adopt(
         })?,
         "agree",
     )?;
-    let store = baseline::store(ctx.state_dir);
     match &b {
-        Some(b) => store.put(b)?,
-        None => store.delete(&u.rel)?,
+        Some(b) => baseline::put_with_files(ctx.state_dir, b, files)?,
+        None => baseline::remove(ctx.state_dir, &u.rel)?,
     }
     let why = match &u.decision {
         Decision::Nothing { why } => why.clone(),
@@ -127,6 +162,7 @@ pub(super) fn adopt(
         deleted: 0,
         push: None,
         backup: None,
+        pulled: vec![],
         elapsed_ms: 0,
     })
 }
@@ -143,6 +179,7 @@ pub(super) fn applied(u: &PlannedUnit, action: &str, resumed: bool, ran: &Applie
         deleted: d.deleted,
         push: None,
         backup: None,
+        pulled: vec![],
         elapsed_ms: 0,
     }
 }

@@ -25,6 +25,25 @@ pub(super) const SPAWNS: &[(&str, &str, usize, &str)] = &[
         1,
         "Ops::apply: the native transfer's apply",
     ),
+    (
+        "plan/apply_each.rs",
+        "::apply(",
+        1,
+        "a unit decided per file (apply_files::apply): its two halves (rev 25)",
+    ),
+    (
+        "plan/apply_files.rs",
+        ".apply_half(",
+        2,
+        "a per-file unit's push and pull halves (Ops::apply_half), after the markers: synced \
+         paths (rev 25)",
+    ),
+    (
+        "plan/xfer.rs",
+        ".apply_half(",
+        1,
+        "Ops::apply_half: the native transfer's half of a per-file unit",
+    ),
     // Home's list operations on a unit (native::local, through the receiver).
     (
         "daemon/home_rollback.rs",

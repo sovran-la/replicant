@@ -8,6 +8,7 @@
 
 pub mod abort;
 pub mod baseline;
+pub mod baseline_files;
 pub mod changes;
 pub mod cli;
 pub mod config;

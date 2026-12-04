@@ -3,6 +3,7 @@
 use crate::baseline::Baseline;
 use crate::decide::Decision;
 use crate::marker::Direction;
+use crate::plan::diff_files::PlannedFiles;
 use crate::plan::xfer::PlannedXfer;
 use crate::plan::{LeafCtx, PlannedUnit};
 
@@ -16,8 +17,14 @@ pub(super) enum Step<'p> {
         resumed: bool,
         deleting: bool,
     },
-    /// Both sides already agree: record it as the baseline.
-    Adopt,
+    /// Both sides already agree: record it as the baseline, with the
+    /// unit's manifests when it is a directory loose unit (rev 25).
+    Adopt(Option<&'p PlannedFiles>),
+    /// A loose unit decided per file (rev 25): its two halves.
+    Files {
+        f: &'p PlannedFiles,
+        resumed: bool,
+    },
     /// Gone on both sides: the baseline goes too.
     Forget,
     Skip,
@@ -27,13 +34,23 @@ pub(super) fn step<'p>(
     ctx: LeafCtx<'_>,
     u: &PlannedUnit,
     t: Option<&'p PlannedXfer>,
+    files: Option<&'p PlannedFiles>,
     b: Option<&Baseline>,
 ) -> Step<'p> {
+    if let (Decision::PerFile { resumed, .. }, Some(f)) = (&u.decision, files) {
+        return match u.files.as_ref().is_some_and(|p| p.settles) {
+            true => Step::Files {
+                f,
+                resumed: *resumed,
+            },
+            false => Step::Skip,
+        };
+    }
     let Some(t) = t else {
         let agreed = b.is_some_and(|b| b.leaf == u.leaf && b.home == u.home);
         return match &u.decision {
             Decision::Nothing { .. } if !u.leaf.is_empty() && !u.home.is_empty() && !agreed => {
-                Step::Adopt
+                Step::Adopt(files)
             }
             Decision::Nothing { .. } if u.leaf.is_empty() && u.home.is_empty() && b.is_some() => {
                 Step::Forget

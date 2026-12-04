@@ -18,7 +18,8 @@ use std::path::PathBuf;
 /// 5: the answer is a stream of [`LocalFrame`]s (a sync's progress).
 /// 6: a unit's live counters (`ProgressEvent::UnitProgress`).
 /// 7: `Subscribe.address` is a list (`--address` repeats).
-pub const LOCAL_WIRE_VERSION: u32 = 7;
+/// 8: per-file decisions, answers and skips (rev 25).
+pub const LOCAL_WIRE_VERSION: u32 = 8;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LocalCall {

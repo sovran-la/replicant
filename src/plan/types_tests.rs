@@ -33,6 +33,8 @@ fn unit(rel: &str, decision: Decision, changes: &[&str]) -> PlannedUnit {
         resolvable: false,
         leaf_dirty: 0,
         home_dirty: 0,
+        files: None,
+        unresolved: vec![],
     }
 }
 
@@ -175,3 +177,6 @@ fn the_digest_is_stable() {
     assert_eq!(base().digest(), base().digest());
     assert_eq!(base().digest().len(), 64);
 }
+
+#[path = "types_files_tests.rs"]
+mod files;

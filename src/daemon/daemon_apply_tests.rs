@@ -116,6 +116,7 @@ fn sync_applies_over_mtls_and_both_journals_keep_the_lines() {
             started_at: crate::now_secs(),
             push: None,
             backup: None,
+            per_file: false,
         })
         .unwrap();
     status(&bed);
@@ -164,6 +165,7 @@ fn an_interrupted_pull_shows_in_status_resumes_and_clears() {
             started_at: crate::now_secs() - 7200,
             push: None,
             backup: None,
+            per_file: false,
         })
         .unwrap();
     let st = status(&bed);

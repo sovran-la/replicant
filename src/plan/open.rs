@@ -64,6 +64,7 @@ mod tests {
             started_at: at,
             push: None,
             backup: None,
+            per_file: false,
         }
     }
 

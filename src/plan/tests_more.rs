@@ -14,6 +14,7 @@ fn put_marker(dir: &Path, host: &str, direction: Direction) {
             started_at: 7,
             push: None,
             backup: None,
+            per_file: false,
         })
         .unwrap();
 }

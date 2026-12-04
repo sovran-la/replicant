@@ -16,6 +16,11 @@ pub const RECORD_VERSION: u32 = 1;
 pub trait Record: Serialize + DeserializeOwned {
     fn rel(&self) -> &str;
     fn version(&self) -> u32;
+    /// Whether this build reads a record of version `v`: only
+    /// [`RECORD_VERSION`], unless the record says otherwise.
+    fn accepts(v: u32) -> bool {
+        v == RECORD_VERSION
+    }
 }
 
 /// A directory of records.
@@ -83,9 +88,9 @@ impl Store {
 fn parse<R: Record>(text: &str, path: &Path) -> Result<R> {
     let r: R = serde_json::from_str(text)
         .map_err(|e| Error::Config(format!("{} is unreadable: {e}", path.display())))?;
-    if r.version() != RECORD_VERSION {
+    if !R::accepts(r.version()) {
         return Err(Error::Config(format!(
-            "{} is record version {}, and this build reads {RECORD_VERSION}",
+            "{} is record version {}, and this build does not read it",
             path.display(),
             r.version()
         )));

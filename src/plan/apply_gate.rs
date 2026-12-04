@@ -40,6 +40,30 @@ pub(super) fn gate(
             )),
             // Skipped by the person: left as it is, the rest goes on.
             Decision::Conflict { .. } if u.resolvable && opts.skip.contains(&u.rel) => {}
+            // File conflicts (rev 25): each answered or skipped, or the
+            // whole sync waits for a person.
+            Decision::PerFile { conflicts, .. } => {
+                let open: Vec<&str> = conflicts
+                    .iter()
+                    .filter(|c| c.take.is_none())
+                    .filter(|c| {
+                        !opts
+                            .skip_files
+                            .iter()
+                            .any(|s| s.rel == u.rel && s.path == c.path)
+                    })
+                    .map(|c| c.path.as_str())
+                    .collect();
+                if !open.is_empty() {
+                    why.push(format!(
+                        "{}: {} file conflict{}: {}",
+                        u.rel,
+                        open.len(),
+                        if open.len() == 1 { "" } else { "s" },
+                        open.join(", ")
+                    ));
+                }
+            }
             d if d.is_blocking() => why.push(format!("{}: {}", u.rel, d.label())),
             _ => {}
         }
@@ -84,6 +108,20 @@ fn answers(plan: &Plan, opts: &SyncOpts) -> Vec<String> {
     let unit = |rel: &str| plan.units.iter().find(|u| u.rel == rel);
     let mut why = Vec::new();
     for r in &opts.resolve {
+        if let Some(path) = &r.path {
+            let taken = unit(&r.rel).is_some_and(|u| {
+                matches!(&u.decision, Decision::PerFile { conflicts, .. }
+                    if conflicts.iter().any(|c| &c.path == path && c.take == Some(r.take)))
+            });
+            if !taken {
+                why.push(format!(
+                    "{}/{path}: answered as a file conflict, but it is none now; run `replicant \
+                     sync` again",
+                    r.rel
+                ));
+            }
+            continue;
+        }
         match unit(&r.rel) {
             Some(u) if matches!(u.decision, Decision::Resolved { take } if take == r.take) => {}
             Some(u) => why.push(format!(
@@ -107,6 +145,17 @@ fn answers(plan: &Plan, opts: &SyncOpts) -> Vec<String> {
             None => why.push(format!(
                 "{s}: skipped as a conflict, but no unit has that path"
             )),
+        }
+    }
+    for s in &opts.skip_files {
+        let open = unit(&s.rel).is_some_and(|u| {
+            matches!(&u.decision, Decision::PerFile { conflicts, .. }
+                if conflicts.iter().any(|c| c.path == s.path && c.take.is_none()))
+        });
+        if !open {
+            why.push(format!(
+                "{s}: skipped as a file conflict, but it is none now; run `replicant sync` again"
+            ));
         }
     }
     why
