@@ -21,6 +21,8 @@ pub(super) fn why(a: &Applied, watch: &Watch) -> String {
 /// The unit stops here, both markers kept. A push half that ran is
 /// journaled first, so home records its run, and rollback knows what it
 /// created, even when it is the pull half that failed (review R0-07).
+/// `journaled`: home took every line it was sent, and was sent one (review
+/// R1B-03).
 pub(super) fn interrupted(
     ops: &Ops<'_>,
     u: &PlannedUnit,
@@ -28,9 +30,10 @@ pub(super) fn interrupted(
     push: Option<&[String]>,
     pull: Option<&[String]>,
 ) -> Done {
-    let mut journaled = true;
+    let (mut sent, mut journaled) = (false, true);
     for (direction, changes) in [(Direction::Push, push), (Direction::Pull, pull)] {
         let Some(changes) = changes else { continue };
+        sent = true;
         journaled &= ops
             .link
             .call(HomeRequest::Interrupted {
@@ -44,6 +47,6 @@ pub(super) fn interrupted(
     Done::Stopped(Outcome::Interrupted {
         rel: u.rel.clone(),
         why: why.to_string(),
-        journaled,
+        journaled: sent && journaled,
     })
 }

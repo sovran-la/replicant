@@ -163,6 +163,14 @@ impl Transfer {
         Ok((source, side(!src_home)?))
     }
 
+    /// The target as it is now.
+    pub fn target_manifest(&self, env: &Env<'_>) -> Result<Manifest> {
+        match self.direction {
+            Direction::Push => self.home_manifest(env),
+            Direction::Pull => self.leaf_manifest(),
+        }
+    }
+
     /// What the transfer would do now. Writes nothing.
     pub fn dry_run(&self, env: &Env<'_>) -> Result<Diffed> {
         let (source, target) = self.manifests(env)?;

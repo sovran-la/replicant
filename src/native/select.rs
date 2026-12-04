@@ -7,14 +7,14 @@
 use super::manifest::Manifest;
 use super::transfer::Diffed;
 use super::{diff, itemize};
-use crate::paths::is_within;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What `target` is to become: itself, with every path in `take` as `source`
-/// has it (gone where `source` has none), kept a tree. A directory is not
-/// deleted while anything under it stays (the other side kept a child of
-/// it), and a directory a path needs is made where it is missing, from the
-/// source, else as the target had it.
+/// has it (gone where `source` has none), kept a tree. Nothing lies under
+/// what is not a directory, and every directory above a path that stays is
+/// kept or made: from the source, else as the target had it. So a directory
+/// is not deleted while anything under it stays (the other side kept a child
+/// of it).
 pub fn desired(target: &Manifest, source: &Manifest, take: &BTreeSet<String>) -> Manifest {
     let mut map: BTreeMap<String, super::Entry> = target
         .entries
@@ -27,32 +27,25 @@ pub fn desired(target: &Manifest, source: &Manifest, take: &BTreeSet<String>) ->
             None => map.remove(p),
         };
     }
-    // Nothing lies under what is not a directory.
-    let leaves: Vec<String> = map
+    // Nothing lies under what is not a directory. Each path's own parents
+    // are looked up, not a running cut: in byte order a path's descendants
+    // need not follow it at once (`a`, `a b`, `a.txt`, `a/x`).
+    let leaves: BTreeSet<String> = map
         .values()
         .filter(|e| !e.is_dir())
         .map(|e| e.rel.clone())
         .collect();
-    for l in &leaves {
-        map.retain(|k, _| k == l || !is_within(k, l));
-    }
-    // Children first, so a kept child keeps every directory above it.
-    for p in take.iter().rev() {
-        if map.contains_key(p) {
-            continue;
+    map.retain(|k, _| {
+        let mut up = k.as_str();
+        while let Some((parent, _)) = up.rsplit_once('/') {
+            if leaves.contains(parent) {
+                return false;
+            }
+            up = parent;
         }
-        let Some(t) = target.get(p).filter(|t| t.is_dir()) else {
-            continue;
-        };
-        let under = format!("{p}/");
-        if map
-            .range(under.clone()..)
-            .next()
-            .is_some_and(|(k, _)| k.starts_with(&under))
-        {
-            map.insert(p.clone(), t.clone());
-        }
-    }
+        true
+    });
+    // A path that stays keeps every directory above it.
     let keys: Vec<String> = map.keys().cloned().collect();
     for k in keys {
         let mut parent = k.as_str();

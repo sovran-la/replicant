@@ -80,3 +80,72 @@ fn a_missing_parent_comes_from_the_source_with_its_mode() {
     let want = desired(&man(vec![]), &s, &take(&["p/x"]));
     assert_eq!(want.get("p"), Some(&src_dir));
 }
+
+/// Byte order puts `a b`, `a-c` and `a.txt` between `a` and `a/x`: a file
+/// `a` drops `a/x` all the same, and only it (review R1A-01).
+#[test]
+fn what_sorts_between_a_file_and_its_old_children_does_not_save_them() {
+    let t = man(vec![
+        d("a"),
+        f("a b", 1, 1),
+        f("a-c", 1, 1),
+        f("a.txt", 1, 1),
+        d("a/d"),
+        f("a/d/y", 1, 1),
+        f("a/x", 1, 1),
+        f("a0", 1, 1),
+    ]);
+    let s = man(vec![f("a", 2, 2)]);
+    let want = desired(&t, &s, &take(&["a"]));
+    assert_eq!(rels(&want), vec!["a", "a b", "a-c", "a.txt", "a0"]);
+    assert_eq!(want.get("a"), s.get("a"));
+    // The other way round: a directory `a` kept for a child stays one.
+    let s = man(vec![d("a"), f("a/x", 3, 3)]);
+    let t = man(vec![f("a", 1, 1), f("a b", 1, 1)]);
+    let want = desired(&t, &s, &take(&["a", "a/x"]));
+    assert_eq!(rels(&want), vec!["a", "a b", "a/x"]);
+}
+
+/// A unit the size of a real `work` (100k files) is decided and both halves
+/// made well inside a dry run's time: nothing in it is quadratic (review
+/// R1A-01; a quadratic prune took seconds per call at 75k in release).
+#[test]
+fn a_hundred_thousand_files_decide_per_file_in_bounded_time() {
+    use crate::baseline_files::Sides;
+    use crate::decide::per_file::decide_files;
+    use std::time::Duration;
+    crate::native::tests_fixture::bounded(Duration::from_secs(60), || {
+        let (dirs, per) = (400, 250);
+        let mut base = vec![];
+        for i in 0..dirs {
+            base.push(d(&format!("w/{i:03}")));
+            for j in 0..per {
+                base.push(f(&format!("w/{i:03}/{j:04}-file.txt"), 1, 1));
+            }
+        }
+        base.push(d("w"));
+        let edited = |by: u64| {
+            let mut v = base.clone();
+            for (n, e) in v.iter_mut().enumerate() {
+                if !e.is_dir() && (n as u64).is_multiple_of(by) {
+                    e.size = by;
+                    e.mtime_ns = by as i64;
+                }
+            }
+            man(v)
+        };
+        let (leaf, home) = (edited(2), edited(3));
+        let sides = Sides {
+            home: man(base.clone()).entries,
+            leaf: man(base).entries,
+            unresolved: vec![],
+        };
+        let out = decide_files(&sides, &home, &leaf, &[]);
+        let want_home = desired(&home, &leaf, &out.push);
+        let want_leaf = desired(&leaf, &home, &out.pull);
+        let push = half(home, &want_home, vec![]);
+        let pull = half(leaf, &want_leaf, vec![]);
+        assert!(!out.push.is_empty() && !out.pull.is_empty());
+        assert!(!push.changes.send.is_empty() && !pull.changes.send.is_empty());
+    });
+}

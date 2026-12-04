@@ -9,8 +9,7 @@ use crate::daemon::wire::{HomeReply, HomeRequest};
 use crate::decide::Decision;
 use crate::marker::Direction;
 use crate::plan::lease::Watch;
-use crate::plan::xfer::Applied;
-use crate::plan::xfer::Xfer;
+use crate::plan::xfer::{Applied, Ops, Xfer};
 use crate::plan::{HomeLink, LeafCtx, Planned, PlannedUnit, diff};
 use crate::record::RECORD_VERSION;
 use crate::state::UnitState;
@@ -82,6 +81,38 @@ pub(super) fn rehash_home(
     Ok(state)
 }
 
+/// A whole pull of home's copy that replaces an interrupted per-file sync
+/// whose push half this host marked on home (review R1B-01): home's marker
+/// goes with it, else the next sync would resume it as a whole push over
+/// home's copy. A new run of that push is begun, empty, for the settle to
+/// finish, so every run already reported keeps its changes. `Some(Push)`:
+/// settle the unit as that push, with no changes.
+pub(super) fn replaced_push(
+    link: &dyn HomeLink,
+    me: &str,
+    p: &Planned<'_>,
+    u: &PlannedUnit,
+    is_file: bool,
+    lease: u64,
+) -> Result<Option<Direction>> {
+    let mut markers = p.snap.markers.iter();
+    if !markers.any(|m| m.rel == u.rel && m.host == me && m.direction == Direction::Push) {
+        return Ok(None);
+    }
+    let reply = link.call(HomeRequest::BeginPush {
+        lease,
+        rel: u.rel.clone(),
+        source_state: u.leaf.clone(),
+        is_file,
+    })?;
+    match reply {
+        HomeReply::Begun { .. } => Ok(Some(Direction::Push)),
+        other => Err(Error::Remote(format!(
+            "unexpected reply to begin-push: {other:?}"
+        ))),
+    }
+}
+
 /// What a whole transfer of a directory loose unit leaves beside its
 /// baseline (rev 25): both sides as its verification read them, so the
 /// unit's next both-changed sync is decided per file.
@@ -98,6 +129,29 @@ pub(super) fn whole_files(u: &PlannedUnit, x: &Xfer, ran: &Applied) -> Option<Si
         leaf: leaf.entries.clone(),
         home: home.entries.clone(),
         unresolved: vec![],
+    })
+}
+
+/// The baseline `b` a whole transfer leaves beside `files`, held to R0-01's
+/// rule as a per-file unit's is (review R1A-07): the target was hashed after
+/// its verification read it, so it is read again now, after the hash. Unless
+/// it is what `files` records, the hash may stand for an edit the manifests
+/// lack; then neither side's hash stands, and the next sync decides the
+/// unit per file.
+pub(super) fn exact(ops: &Ops<'_>, x: &Xfer, b: Baseline, files: &Sides) -> Result<Baseline> {
+    let now = ops.target_manifest(x)?;
+    let recorded = match x.direction {
+        Direction::Push => &files.home,
+        Direction::Pull => &files.leaf,
+    };
+    if now.entries == *recorded {
+        return Ok(b);
+    }
+    let unresolved = || UnitState::Present(crate::baseline_files::UNRESOLVED.into());
+    Ok(Baseline {
+        leaf: unresolved(),
+        home: unresolved(),
+        ..b
     })
 }
 

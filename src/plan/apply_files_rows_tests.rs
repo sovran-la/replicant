@@ -241,5 +241,53 @@ fn answers_that_name_no_file_conflict_block() {
     };
     let r = sync_with(&bed, &home, &skip).unwrap();
     assert!(matches!(r.outcome, Outcome::Blocked { .. }), "{r:#?}");
+    // Beside a skip of the open conflict, a stale skip still blocks, for
+    // itself (review R1A-05).
+    let skip = SyncOpts {
+        skip_files: ["both.txt", "keep.txt"]
+            .iter()
+            .map(|p| FileRef {
+                rel: "work".into(),
+                path: p.to_string(),
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let r = sync_with(&bed, &home, &skip).unwrap();
+    match &r.outcome {
+        Outcome::Blocked { why } => assert_eq!(
+            why,
+            &lines(&[
+                "work/keep.txt: skipped as a file conflict, but it is none now; run \
+                      `replicant sync` again"
+            ])
+        ),
+        o => panic!("{o:?}"),
+    }
     assert!(leaf_markers(&bed).is_empty());
+    assert_eq!(read(&leaf_file(&bed, "home-edits.txt")), "v1\n");
+}
+
+/// The smallest skip (review R1A-04): one file changed on both sides and
+/// nothing else. Only the baseline would change, so the unit still
+/// applies: its skipped file is recorded, and `status` shows it in red.
+#[test]
+fn a_lone_skip_is_still_shown_unresolved() {
+    let (bed, home) = synced(FILES);
+    testutil::write(&home_file(&bed, "both.txt"), "home's v2\n");
+    testutil::write(&leaf_file(&bed, "both.txt"), "the leaf's v2, longer\n");
+    let skip = SyncOpts {
+        skip_files: vec![FileRef {
+            rel: "work".into(),
+            path: "both.txt".into(),
+        }],
+        ..Default::default()
+    };
+    let r = sync_with(&bed, &home, &skip).unwrap();
+    assert_eq!(r.outcome, Outcome::Done, "{r:#?}");
+    assert_eq!(
+        work(&plan_of(&bed, &home, false)).unresolved,
+        lines(&["both.txt"])
+    );
+    assert_eq!(read(&home_file(&bed, "both.txt")), "home's v2\n");
 }

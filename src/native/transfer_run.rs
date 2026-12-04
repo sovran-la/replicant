@@ -146,6 +146,12 @@ impl Transfer {
 
     /// Pull: home sends what the leaf asks for; the leaf writes it.
     pub(super) fn pull(&self, env: &Env<'_>, d: &Diffed, done: &mut Done) -> Result<()> {
+        // Its first writes are the leaf's own, before any connection: none
+        // once the abort is raised (a per-file unit's pull half follows its
+        // push half, review R1B-06).
+        if env.abort.raised() {
+            return Err(Error::Transfer("stopped".into()));
+        }
         let c = &d.changes;
         let backup = (self.backup.clone()).map(|d| Backup::new(d).only(self.keep_only.clone()));
         let rx = Receiver::open(&self.leaf_path, self.is_file, None, backup)?.expecting(&d.target);

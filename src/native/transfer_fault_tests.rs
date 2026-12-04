@@ -254,3 +254,36 @@ fn a_push_is_not_finished_until_home_acks_its_done() {
     let why = ran.failure.expect("no ack for its end: not finished");
     assert!(why.contains("closed the data connection"), "{why}");
 }
+
+/// A pull asked to run once the abort is raised writes nothing, not even
+/// its first phase on the leaf (its replaces and directories), which runs
+/// before any connection (review R1B-06: a per-file unit's pull half after
+/// its push half).
+#[test]
+fn a_pull_begun_after_the_abort_writes_nothing() {
+    let fx = Fx::new();
+    write(&fx.home_work().join("k/inside"), "home's\n");
+    write(&fx.home_work().join("made/new"), "home's\n");
+    write(&fx.leaf().join("k"), "a file here\n");
+    let before = manifest(&fx.leaf());
+    let lease = fx.lease();
+    let t = fx.transfer(Direction::Pull);
+    let abort = Abort::default();
+    let progress = |_: Counts| {};
+    let link = fx.link();
+    let env = Env {
+        link: &link,
+        me: "leaf",
+        lease,
+        abort: &abort,
+        streams: 1,
+        ack_timeout: Duration::from_secs(30),
+        progress: &progress,
+    };
+    let d = t.dry_run(&env).unwrap();
+    assert!(!d.changes.replace.is_empty() && !d.changes.mkdir.is_empty());
+    abort.raise_because("the CLI hung up");
+    let ran = t.apply_half(&env, &d);
+    assert!(ran.stopped, "{ran:?}");
+    assert_eq!(manifest(&fx.leaf()), before, "nothing written");
+}

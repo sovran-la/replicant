@@ -151,3 +151,12 @@ mod migrate;
 
 #[path = "apply_files_guard_tests.rs"]
 mod guards;
+
+#[path = "apply_files_report_tests.rs"]
+mod report;
+
+#[path = "apply_files_backup_tests.rs"]
+mod backups;
+
+#[path = "apply_files_late_tests.rs"]
+mod late;

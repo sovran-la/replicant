@@ -1,5 +1,5 @@
 use super::*;
-use crate::decide::per_file::tests::{d, f, man};
+use crate::decide::per_file::tests::{d, f, ln, man};
 use crate::native::select::{desired, half};
 
 fn sides(home: Vec<Entry>, leaf: Vec<Entry>) -> Sides {
@@ -121,4 +121,18 @@ fn a_directory_the_receiver_kept_is_done_and_recorded_as_it_is() {
     let r = record(&base, &leaf, &home_after, Some(halves), vec![]);
     assert!(r.missed.is_empty() && r.exact, "{r:?}");
     assert_eq!(r.sides.leaf, home_after.entries);
+}
+
+/// R0-10 on the record side (review R1A-06): a link alike on both sides
+/// (one target) whose modes differ, as a macOS and a Linux link's do, is
+/// recorded as each side has it, so the record stays exact.
+#[test]
+fn alike_links_keep_each_sides_mode() {
+    let base = sides(vec![], vec![]);
+    let home = man(vec![ln("l", "t", 0o777)]);
+    let leaf = man(vec![ln("l", "t", 0o755)]);
+    let r = record(&base, &home, &leaf, None, vec![]);
+    assert_eq!(r.sides.home, home.entries);
+    assert_eq!(r.sides.leaf, leaf.entries);
+    assert!(r.exact && r.missed.is_empty());
 }

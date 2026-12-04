@@ -124,8 +124,8 @@ pub(super) fn run(
     planned: &mut [PlannedUnit],
     leaf_markers: &[Marker],
     (sub_rels, excepts): (&[String], &[String]),
+    baselines: &[Baseline],
 ) -> Result<Vec<Option<PlannedFiles>>> {
-    let baselines: Vec<Baseline> = crate::baseline::store(ops.ctx.state_dir).all()?;
     let mut out = vec![None; planned.len()];
     for (i, p) in planned.iter_mut().enumerate() {
         let l = leaf_units
@@ -136,10 +136,16 @@ pub(super) fn run(
             .units
             .iter()
             .find(|u| u.rel == p.rel && u.kind == p.kind);
+        // Only a unit decided per file, and a directory loose unit both
+        // sides agree about, need the transfer (review R1A-08).
+        let adopt = adoptable(p, l, h);
+        if !adopt && !matches!(p.decision, Decision::PerFile { .. }) {
+            continue;
+        }
         let x = scope.xfer(p, l, h, None, Direction::Push)?;
-        // A directory loose unit both sides agree about is adopted with its
-        // manifests, read when it is (rev 25).
-        if adoptable(p, l, h) {
+        // The adopted one is adopted with its manifests, read when it is
+        // (rev 25).
+        if adopt {
             let seen = PlannedXfer {
                 xfer: x,
                 target: Manifest::default(),

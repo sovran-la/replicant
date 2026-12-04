@@ -24,6 +24,19 @@ fn a_kind_change_against_a_change_under_it_is_one_conflict_at_the_path() {
     assert!(out.push.is_empty() && out.pull.is_empty(), "{out:?}");
 }
 
+/// The mirror (review R1A-03): home made directory `d` a file; the leaf
+/// added `d/new` under it. Taking home's file would delete the leaf's only
+/// copy of `d/new`.
+#[test]
+fn homes_kind_change_against_a_leaf_addition_under_it_is_one_conflict() {
+    let base = vec![d("d"), f("d/x", 1, 10)];
+    let home = vec![f("d", 5, 30)];
+    let leaf = vec![d("d"), f("d/x", 1, 10), f("d/new", 1, 20)];
+    let out = run(base, home, leaf);
+    assert_eq!(out.conflicts, open(&["d"]));
+    assert!(out.push.is_empty() && out.pull.is_empty(), "{out:?}");
+}
+
 #[test]
 fn a_kind_change_over_paths_gone_on_both_goes_over() {
     let base = vec![d("d"), f("d/x", 1, 10)];

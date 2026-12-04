@@ -12,14 +12,14 @@ use crate::marker::{Direction, PER_FILE_VERSION};
 use crate::native::tests_fixture::{Fault, Faulty};
 use crate::testutil::InProcess;
 
-const FILES: &[(&str, &str)] = &[
+pub(crate) const FILES: &[(&str, &str)] = &[
     ("pushed.txt", "v1\n"),
     ("pulled.txt", "v1\n"),
     ("both.txt", "v1\n"),
     ("quiet.txt", "q\n"),
 ];
 
-fn inner<'a>(bed: &Bed, home: &'a Home) -> InProcess<'a> {
+pub(crate) fn inner<'a>(bed: &Bed, home: &'a Home) -> InProcess<'a> {
     InProcess {
         home,
         host: "leaf".into(),
@@ -28,14 +28,14 @@ fn inner<'a>(bed: &Bed, home: &'a Home) -> InProcess<'a> {
 }
 
 /// Both halves have work: the leaf changed `pushed.txt`, home `pulled.txt`.
-fn two_ways() -> (Bed, Home) {
+pub(crate) fn two_ways() -> (Bed, Home) {
     let (bed, home) = synced(FILES);
     testutil::write(&leaf_file(&bed, "pushed.txt"), "v2 from the leaf\n");
     testutil::write(&home_file(&bed, "pulled.txt"), "v2 from home\n");
     (bed, home)
 }
 
-fn resumes_and_settles(bed: &Bed, home: &Home) {
+pub(crate) fn resumes_and_settles(bed: &Bed, home: &Home) {
     let p = plan_of(bed, home, true);
     let w = work(&p);
     assert_eq!(
@@ -65,6 +65,16 @@ fn a_stopped_push_half_resumes_per_file() {
     assert!(
         matches!(&r.outcome, Outcome::Interrupted { rel, journaled: true, .. } if rel == "work"),
         "{r:#?}"
+    );
+    // Home was told: the push's run is reported, and journaled (review
+    // R1B-03).
+    let pushes = home.pushes().unwrap();
+    assert!(pushes[0].runs[0].reported, "{pushes:#?}");
+    let log = home.log(&Default::default()).unwrap();
+    assert!(
+        log.iter()
+            .any(|l| l.path == "work" && l.detail.starts_with("push interrupted")),
+        "{log:#?}"
     );
     let m = leaf_markers(&bed);
     assert_eq!(m.len(), 1);
@@ -136,7 +146,9 @@ fn a_stopped_pull_only_unit_leaves_no_marker_on_home() {
         .clone()
         .expect("the marker names the backup run");
     // The answer was not carried out: asked again, and the resume keeps
-    // what it replaces in the run the marker names.
+    // what it replaces in the run the marker names, not in a new run of
+    // its own second (review R1B-05, M16).
+    testutil::next_second();
     let p = plan_of(&bed, &home, true);
     assert_eq!(
         work(&p).decision,
@@ -158,7 +170,8 @@ fn a_stopped_pull_only_unit_leaves_no_marker_on_home() {
 
 /// Review R0-03: `Settle` fails once the leaf's baseline is written. Both
 /// hashes then equal the new baseline; the per-file marker still resumes it
-/// per file, moving nothing, and clears both markers.
+/// per file, moving nothing, and clears both markers. The push half's run
+/// is reported as the unit stops, and stays reported (review R1B-02).
 #[test]
 fn a_failed_settle_resumes_per_file_and_moves_nothing() {
     let (bed, home) = two_ways();
@@ -170,16 +183,21 @@ fn a_failed_settle_resumes_per_file_and_moves_nothing() {
     }));
     let r = sync_over(&bed, &link, &SyncOpts::default());
     assert!(
-        matches!(&r.outcome, Outcome::Failed { rel, .. } if rel == "work"),
+        matches!(&r.outcome, Outcome::Interrupted { rel, journaled: true, .. } if rel == "work"),
         "{r:#?}"
     );
     assert_eq!(leaf_markers(&bed).len(), 1);
     assert_eq!(home_markers(&bed).len(), 1);
+    let push_run = |n: usize| home.pushes().unwrap()[0].runs[n].clone();
+    assert!(push_run(0).reported);
+    assert_eq!(push_run(0).changes, lines(&["~ pushed.txt"]));
     let p = plan_of(&bed, &home, true);
     let f = work(&p).files.clone().unwrap();
     assert!(!f.moves(), "{f:#?}");
     assert!(f.settles, "its markers are to be cleared");
     resumes_and_settles(&bed, &home);
+    assert_eq!(push_run(0).changes, lines(&["~ pushed.txt"]), "kept");
+    assert!(push_run(1).reported && push_run(1).changes.is_empty());
 }
 
 /// Guardrail 6 on a resumed unit's pull half: a leaf file the resume would

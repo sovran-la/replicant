@@ -181,3 +181,29 @@ fn neither_half_touches_a_path_carved_out_of_the_unit() {
     assert_eq!(read(&leaf_file(&bed, "c.txt")), "c2 from home\n");
     settled(&bed, &home);
 }
+
+/// Review R1A-03, end to end: home made directory `d` a file while the leaf
+/// added `d/new` under it. That is one file conflict at `d`; `--yes` blocks,
+/// and skipping it leaves the leaf's only copy of `d/new` where it is.
+#[test]
+fn homes_kind_change_never_deletes_a_file_only_the_leaf_has() {
+    let (bed, home) = synced(&[("d/x", "x\n"), ("pulled.txt", "v1\n")]);
+    std::fs::remove_dir_all(home_file(&bed, "d")).unwrap();
+    testutil::write(&home_file(&bed, "d"), "a file on home now\n");
+    testutil::write(&home_file(&bed, "pulled.txt"), "v2 from home\n");
+    testutil::write(&leaf_file(&bed, "d/new"), "only here\n");
+    assert_eq!(work(&plan_of(&bed, &home, true)).decision, per_file(&["d"]));
+    assert!(matches!(yes(&bed, &home).outcome, Outcome::Blocked { .. }));
+    let skip = SyncOpts {
+        skip_files: vec![crate::plan::apply::FileRef {
+            rel: "work".into(),
+            path: "d".into(),
+        }],
+        ..Default::default()
+    };
+    let r = sync_with(&bed, &home, &skip).unwrap();
+    assert_eq!(r.outcome, Outcome::Done, "{r:#?}");
+    assert_eq!(read(&leaf_file(&bed, "d/new")), "only here\n");
+    assert_eq!(read(&leaf_file(&bed, "pulled.txt")), "v2 from home\n");
+    assert_eq!(read(&home_file(&bed, "d")), "a file on home now\n");
+}

@@ -127,6 +127,11 @@ impl<'a> Ops<'a> {
         }
     }
 
+    /// The target of `x`'s unit as it is now.
+    pub fn target_manifest(&self, x: &Xfer) -> Result<Manifest> {
+        x.target_manifest(&self.env())
+    }
+
     /// Both sides of `x`'s unit as they are now: (source, target).
     pub fn manifests(&self, x: &Xfer) -> Result<(Manifest, Manifest)> {
         x.manifests(&self.env())

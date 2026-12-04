@@ -15,7 +15,7 @@ pub(super) const ALLOWED: &[(&str, &str, usize, &str)] = &[
         "a resolved pull's backup run past its keep: the leaf's backup dir (rev 22)",
     ),
     (
-        "plan/apply_unit.rs",
+        "plan/apply_backup.rs",
         "create_dir_all(",
         1,
         "a resolved pull's backup run directory: the leaf's backup dir (rev 22)",
@@ -24,8 +24,8 @@ pub(super) const ALLOWED: &[(&str, &str, usize, &str)] = &[
     (
         "plan/apply_unit.rs",
         ".delete(",
-        1,
-        "leaf marker: state dir",
+        2,
+        "leaf marker: state dir; a replaced per-file sync's only once home settled it",
     ),
     (
         "plan/apply_files.rs",

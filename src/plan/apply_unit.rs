@@ -207,9 +207,16 @@ fn transfer(
         }));
     }
 
-    let agreed = match deleting {
-        true => None,
-        false => Some(after(link, ctx, p, u, direction, lease)?),
+    let files = whole_files(u, xfer, &ran);
+    let agreed = match (deleting, &files) {
+        (true, _) => None,
+        (false, None) => Some(after(link, ctx, p, u, direction, lease)?),
+        (false, Some(s)) => Some(exact(
+            ops,
+            xfer,
+            after(link, ctx, p, u, direction, lease)?,
+            s,
+        )?),
     };
     expect_done(
         link.call(HomeRequest::Agree {
@@ -221,11 +228,13 @@ fn transfer(
         "agree",
     )?;
     match &agreed {
-        Some(b) => baseline::put_with_files(ctx.state_dir, b, whole_files(u, xfer, &ran).as_ref())?,
+        Some(b) => baseline::put_with_files(ctx.state_dir, b, files.as_ref())?,
         None => baseline::remove(ctx.state_dir, &u.rel)?,
     }
-    // A per-file sync this whole take of the unit replaces (rev 25) is over.
-    if direction == Direction::Pull || markers.get::<Marker>(&u.rel)?.is_some_and(|m| m.per_file) {
+    // A per-file sync this whole take of the unit replaces (rev 25) is over:
+    // its marker goes once home settled it, as a per-file unit's does.
+    let replaces = markers.get::<Marker>(&u.rel)?.is_some_and(|m| m.per_file);
+    if direction == Direction::Pull && !replaces {
         markers.delete(&u.rel)?;
     }
     let mut applied = applied(u, action, resumed, &ran);
@@ -241,59 +250,34 @@ fn transfer(
         detail.push_str(&format!(" backup:{}", dir.display()));
     }
     applied.backup = backup;
+    let settle = match replaces && direction == Direction::Pull {
+        true => replaced_push(link, ctx.me, p, u, xfer.is_file, lease)?,
+        false => None,
+    };
     expect_done(
         link.call(HomeRequest::Settle {
             lease,
             rel: u.rel.clone(),
-            direction: Some(direction),
+            direction: Some(settle.unwrap_or(direction)),
             detail,
-            changes,
+            changes: match settle {
+                Some(_) => vec![],
+                None => changes,
+            },
         })?,
         "settle",
     )?;
+    if replaces {
+        markers.delete(&u.rel)?;
+    }
     Ok(Done::Ran(applied))
 }
 
-/// Where a pull into this leaf keeps what it replaces, if it keeps it: a
-/// resolved conflict's new run directory, created before its marker names
-/// it (`backup/resolved/<when>/<rel>`), or the one the marker it resumes
-/// names. Any other pull keeps nothing; it is held to the target it saw.
-fn leaf_backup(
-    ctx: crate::plan::LeafCtx<'_>,
-    u: &PlannedUnit,
-    open: Option<&Marker>,
-) -> Result<Option<std::path::PathBuf>> {
-    if let Some(dir) = open.and_then(|m| m.backup.clone()) {
-        return Ok(Some(dir));
-    }
-    if !matches!(
-        u.decision,
-        crate::decide::Decision::Resolved {
-            take: crate::decide::Take::Home
-        }
-    ) {
-        return Ok(None);
-    }
-    new_backup(ctx, u).map(Some)
-}
-
-/// A new run directory for what a pull into `u` keeps here, created before
-/// a marker names it: `backup/resolved/<when>/<rel>`.
-fn new_backup(ctx: crate::plan::LeafCtx<'_>, u: &PlannedUnit) -> Result<std::path::PathBuf> {
-    let dir = ctx
-        .backup_dir()
-        .join(RESOLVED)
-        .join(crate::timefmt::compact(crate::now_secs()))
-        .join(&u.rel);
-    std::fs::create_dir_all(&dir)?;
-    Ok(dir)
-}
-
-/// The leaf's backups of resolved pulls, under [`LeafCtx::backup_dir`].
-///
-/// [`LeafCtx::backup_dir`]: crate::plan::LeafCtx::backup_dir
-pub const RESOLVED: &str = "resolved";
+#[path = "apply_backup.rs"]
+mod backup;
+pub use backup::RESOLVED;
+use backup::{leaf_backup, new_backup};
 
 #[path = "apply_after.rs"]
 mod after;
-use after::{adopt, after, applied, rehash_home, rehash_leaf, whole_files};
+use after::{adopt, after, applied, exact, rehash_home, rehash_leaf, replaced_push, whole_files};

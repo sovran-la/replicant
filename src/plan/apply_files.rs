@@ -8,35 +8,38 @@
 //!    and push run, only when the push half moves something or this host
 //!    already holds a push marker there (review R0-04);
 //! 3. the push half, home keeping what it replaces in the push's backup;
-//! 4. the pull half, held to the target the plan saw, the files the person
-//!    took home's copy of kept in `backup/resolved/<when>/<unit>/`;
+//! 4. the pull half, not begun once the abort is raised (review R1B-06),
+//!    held to the target the plan saw; only the files the person took
+//!    home's copy of are kept, in `backup/resolved/<when>/<unit>/` (review
+//!    R1B-04);
 //! 5. both sides hashed again, then both manifests read again: every path a
-//!    half wrote must be what it sent, or the unit fails as an unfinished
-//!    transfer does, both markers kept;
+//!    half wrote must be what it sent, or the unit stops interrupted as an
+//!    unfinished transfer does, both markers kept;
 //! 6. home's copy of the baseline, the sidecar, this leaf's baseline; then
 //!    `Settle` with the push half's changes only (review R0-05); then this
-//!    leaf's marker.
+//!    leaf's marker. Any error after the halves stops the unit interrupted,
+//!    home told what the push half wrote first (review R1B-02).
 
-use super::super::{AppliedUnit, Outcome};
+use super::super::Outcome;
 use super::{Done, expect_done, rehash_home, rehash_leaf, stopped_before};
 use crate::baseline::{self, Baseline};
-use crate::baseline_files::{Sides, UNRESOLVED};
+use crate::baseline_files::Sides;
 use crate::daemon::wire::{HomeReply, HomeRequest};
 use crate::marker::{self, Direction, Marker, PER_FILE_VERSION};
 use crate::plan::diff::{summarize, target_moved};
 use crate::plan::diff_files::{self, Decided, PlannedFiles};
-use crate::plan::files_record::{Half, record};
 use crate::plan::lease::Watch;
 use crate::plan::xfer::{Applied, Ops, Xfer};
-use crate::plan::{Planned, PlannedUnit, ms};
-use crate::record::RECORD_VERSION;
-use crate::state::UnitState;
+use crate::plan::{Planned, PlannedUnit};
 use crate::{Error, Result};
 use std::time::Instant;
 
 #[path = "apply_files_stop.rs"]
 mod stop;
 use stop::{interrupted, why};
+#[path = "apply_files_finish.rs"]
+mod finish;
+use finish::{Halves, finish};
 
 /// A directory loose unit both sides already agree about: its two
 /// manifests, when they agree path by path (rev 25), to record beside the
@@ -156,8 +159,11 @@ pub(super) fn apply(
         let why = why(&pushed, watch);
         return Ok(interrupted(ops, u, &why, Some(&push_changes), None));
     }
+    // What a pull replaces is kept only for the files the person took
+    // home's copy of; the marker keeps naming its run for a later answer
+    // (review R1B-04).
     let pull_x = Xfer {
-        backup: backup.clone(),
+        backup: backup.clone().filter(|_| !taken.is_empty()),
         keep_only: taken,
         ..f.pull.xfer.clone()
     };
@@ -171,98 +177,22 @@ pub(super) fn apply(
         let why = why(&pulled, watch);
         return Ok(interrupted(ops, u, &why, both.0, both.1));
     }
-    if let Err(e) = watch.check() {
-        return Ok(interrupted(ops, u, &e.to_string(), both.0, both.1));
-    }
-    // Hashed first, then read: an edit between the two shows in what is
-    // recorded, which then cannot match the hash (review R0-01).
-    let home_state = rehash_home(link, p, u, lease)?;
-    let leaf_state = rehash_leaf(ctx, p, u)?;
-    let (leaf_now, home_now) = ops.manifests(&f.push.xfer)?;
-    let halves = (
-        Half {
-            changes: &d.push.changes,
-            want: &d.want_home,
-        },
-        Half {
-            changes: &d.pull.changes,
-            want: &d.want_leaf,
-        },
-    );
-    let rec = record(&d.base, &home_now, &leaf_now, Some(halves), d.open());
-    if !rec.missed.is_empty() {
-        let some: Vec<&str> = rec.missed.iter().take(5).map(String::as_str).collect();
-        let why = format!(
-            "after the transfer {} paths are not what was sent (changed while it was sent?): {}",
-            rec.missed.len(),
-            some.join(", ")
-        );
-        return Ok(interrupted(ops, u, &why, both.0, both.1));
-    }
-    let unresolved = || UnitState::Present(UNRESOLVED.into());
-    let (leaf, home) = match rec.exact {
-        true => (leaf_state, home_state),
-        false => (unresolved(), unresolved()),
-    };
-    let nb = Baseline {
-        version: RECORD_VERSION,
-        rel: u.rel.clone(),
-        kind: u.kind,
-        leaf,
-        home,
-        at: crate::now_secs(),
-    };
-    expect_done(
-        link.call(HomeRequest::Agree {
-            lease,
-            rel: u.rel.clone(),
-            baseline: Some(nb.clone()),
-            rollback_accepted: crate::plan::apply::accepts_rollback(ctx, &u.rel, &u.leaf_path),
-        })?,
-        "agree",
-    )?;
-    baseline::put_with_files(ctx.state_dir, &nb, Some(&rec.sides))?;
-    let a = AppliedUnit {
-        rel: u.rel.clone(),
-        kind: u.kind,
-        action: "per file".into(),
-        resumed,
-        files_changed: summarize(&pushed.itemized).files_changed
-            + summarize(&pulled.itemized).files_changed,
-        deleted: summarize(&pushed.itemized).deleted + summarize(&pulled.itemized).deleted,
-        changes: push_changes.clone(),
-        pulled: pull_changes,
+    // From here on the halves ran: whatever stops the unit, home is told
+    // what the push half wrote before it stops (review R1B-02).
+    let halves = Halves {
+        d: &d,
+        pushed: &pushed,
+        pulled: &pulled,
         push,
-        backup: backup.clone(),
-        elapsed_ms: 0,
+        fenced,
+        backup,
     };
-    let mut detail = format!(
-        "per file: push {} lines, pull {} lines, {} skipped {} {}",
-        a.changes.len(),
-        a.pulled.len(),
-        rec.sides.unresolved.len(),
-        crate::timefmt::elapsed(ms(started)),
-        if resumed { "resumed → ok" } else { "ok" },
-    );
-    if let Some(dir) = &backup {
-        detail.push_str(&format!(" backup:{}", dir.display()));
+    match finish(ops, watch, p, u, f, resumed, started, halves) {
+        Ok(Done::Ran(a)) => {
+            markers.delete(&u.rel)?;
+            Ok(Done::Ran(a))
+        }
+        Ok(stopped) => Ok(stopped),
+        Err(e) => Ok(interrupted(ops, u, &e.to_string(), both.0, both.1)),
     }
-    expect_done(
-        link.call(HomeRequest::Settle {
-            lease,
-            rel: u.rel.clone(),
-            direction: Some(match fenced {
-                true => Direction::Push,
-                false => Direction::Pull,
-            }),
-            detail,
-            changes: match fenced {
-                true => push_changes,
-                false => vec![],
-            },
-        })?,
-        "settle",
-    )?;
-    markers.delete(&u.rel)?;
-    Ok(Done::Ran(a))
 }

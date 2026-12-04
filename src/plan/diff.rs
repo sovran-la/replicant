@@ -124,6 +124,7 @@ pub(super) fn run(
         planned,
         leaf_markers,
         (&sub_rels, &excepts),
+        baselines,
     )?;
     if jobs.is_empty() {
         return Ok((transfers, files));
