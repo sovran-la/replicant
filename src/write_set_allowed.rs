@@ -20,6 +20,12 @@ pub(super) const ALLOWED: &[(&str, &str, usize, &str)] = &[
         1,
         "a resolved pull's backup run directory: the leaf's backup dir (rev 22)",
     ),
+    (
+        "plan/apply_backup.rs",
+        "create_dir(",
+        1,
+        "a resolved pull's backup run, claimed as this attempt's own: the leaf's backup dir (rev 25)",
+    ),
     ("plan/apply_unit.rs", ".put(", 1, "leaf marker: state dir"),
     (
         "plan/apply_unit.rs",

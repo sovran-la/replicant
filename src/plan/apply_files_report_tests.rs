@@ -154,30 +154,35 @@ fn failing<'a>(bed: &Bed, home: &'a Home, failing: &'static [&'static str]) -> F
     }))
 }
 
-/// Review EXB-01: taking home's copy whole under an open per-file marker
-/// that names no backup keeps the leaf's copies in a new run. When `Agree`
-/// then fails, the marker names that run, so the next take writes into it
-/// and the sweep spares it.
+/// Review EXB-01 under rev 25: taking home's copy whole under an open
+/// per-file marker keeps the leaf's copies in a new run, named in this
+/// leaf's journal as its first copy goes in. When `Agree` then fails, the
+/// run is found by that line, not by the marker, which is not put again;
+/// the next take keeps what it replaces in a run of its own.
 #[test]
-fn a_whole_take_under_a_per_file_marker_names_its_backup_run() {
+fn a_whole_take_under_a_per_file_marker_names_its_run_in_the_journal() {
     let (bed, home) = stopped_and_whole();
     let r = sync_over(&bed, &failing(&bed, &home, &["agree"]), &take_home());
     assert!(matches!(r.outcome, Outcome::Failed { .. }), "{r:#?}");
     let m = leaf_markers(&bed);
     assert_eq!(m.len(), 1, "{m:#?}");
-    assert!(m[0].per_file, "still the per-file sync's marker: {m:#?}");
-    let dir = m[0].backup.clone().expect("the marker names the run");
     assert!(
-        dir.starts_with(bed.leaf_dirs.backup().join("resolved")),
-        "{dir:?}"
+        m[0].per_file && m[0].backup.is_none(),
+        "not put again: {m:#?}"
     );
+    let runs = runs_holding(&bed, "work");
+    assert_eq!(runs.len(), 1, "{runs:#?}");
+    let dir = runs[0].clone();
+    assert!(super::super::journaled(&bed, &dir), "found by its line");
     assert_eq!(read(&dir.join("pulled.txt")), "v1\n", "the leaf's copy");
     let r = sync_with(&bed, &home, &take_home()).unwrap();
     assert_eq!(r.outcome, Outcome::Done, "{r:#?}");
-    assert_eq!(r.applied[0].backup.as_ref(), Some(&dir), "written into it");
-    let runs = std::fs::read_dir(bed.leaf_dirs.backup().join("resolved")).unwrap();
-    assert_eq!(runs.count(), 1, "no second run");
+    let own = r.applied[0].backup.clone().expect("the take's own run");
+    assert_ne!(own, dir, "never the earlier attempt's run");
     assert_eq!(read(&dir.join("pulled.txt")), "v1\n", "still kept");
+    for run in runs_holding(&bed, "work") {
+        assert!(super::super::journaled(&bed, &run), "{run:?}");
+    }
     assert!(leaf_markers(&bed).is_empty(), "{:#?}", leaf_markers(&bed));
     assert!(home_markers(&bed).is_empty(), "{:#?}", home_markers(&bed));
     settled(&bed, &home);

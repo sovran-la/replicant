@@ -11,12 +11,10 @@
 //! there throughout, after a crash or a failed rename too. A kind change is
 //! the exception by its nature: the old kind goes before the new one arrives.
 //!
-//! A path this transfer already kept is not kept again: the run's copy is
-//! the one from before the transfer touched it, which is what rollback
-//! needs. A run reused across syncs (the leaf's resolved run) keeps every
-//! earlier copy too, the newer one beside it as `<name>.~2`, `.~3`, …; and
-//! a backup that cannot keep a path it was asked to keep fails, so the
-//! write that would replace it never happens (`backup_place.rs`).
+//! A run belongs to one transfer, and its first copy of a path stands; a
+//! backup that cannot keep a path it was asked to keep fails, so the write
+//! that would replace it never happens (`backup_place.rs`). A leaf's run is
+//! named in its journal before its first copy is kept (rev 25).
 //!
 //! Directories are not kept, since nothing in one is lost by removing it once
 //! it is empty; but what they were is what a rollback must put back. Each one
@@ -30,7 +28,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::{self, BufRead as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
 
 #[path = "backup_copy.rs"]
 mod copy;
@@ -38,8 +36,8 @@ use copy::copy_whole;
 pub use copy::{copy_tree, is_unfinished, remove_tree};
 #[path = "backup_place.rs"]
 mod place;
-use place::Ledger;
-pub use place::MOST;
+use place::Named;
+pub use place::named_line;
 
 /// How a path is moved into the backup: `std::fs::rename`, or a stand-in
 /// that fails the way another filesystem would.
@@ -95,16 +93,13 @@ pub struct Backup {
     /// Only these unit paths, and what lies under them, are kept; empty:
     /// every one. See [`Backup::only`].
     only: Vec<String>,
-    /// The run may hold earlier syncs' copies. See [`Backup::reused`].
-    reused: bool,
-    /// What this backup and its clones kept, held while one is kept.
-    ledger: Arc<Mutex<Ledger>>,
-    most: u32,
+    /// Where the run is named before its first copy. See [`Backup::named_in`].
+    named: Option<Arc<Named>>,
 }
 
 impl Backup {
-    /// A backup into a run of its own: everything the run holds, this
-    /// transfer kept (home's `run-<n>`).
+    /// A backup into `dir`, a run of this transfer's own: everything the
+    /// run holds, this transfer kept.
     pub fn new(dir: PathBuf) -> Self {
         Self::with_rename(dir, rename).linking(hard_link)
     }
@@ -116,9 +111,7 @@ impl Backup {
             rename,
             link: rename,
             only: vec![],
-            reused: false,
-            ledger: Arc::default(),
-            most: MOST,
+            named: None,
         }
     }
 
@@ -136,28 +129,17 @@ impl Backup {
         self
     }
 
-    /// The run is one earlier syncs may have kept copies in (the leaf's
-    /// resolved run an open marker names, which each resume writes into):
-    /// those copies stay, and a path whose name one holds is kept beside it
-    /// as `<name>.~2`, `.~3`, … (review E2B-01; `backup_place.rs`).
-    pub fn reused(mut self) -> Self {
-        self.reused = true;
-        self
-    }
-
-    /// At most `most` copies of one name (tests).
-    #[cfg(test)]
-    pub fn most(mut self, most: u32) -> Self {
-        self.most = most;
+    /// Name the run in the journal at `journal` (a `backup` line by `host`
+    /// about `unit`) before its first copy is kept: a leaf's resolved run,
+    /// which can then be found from the moment it holds bytes, whatever the
+    /// transfer does next (rev 25).
+    pub fn named_in(mut self, journal: PathBuf, host: &str, unit: &str) -> Self {
+        self.named = Some(Arc::new(Named::new(journal, host, unit)));
         self
     }
 
     fn keeps(&self, rel: &str) -> bool {
         self.only.is_empty() || self.only.iter().any(|p| crate::paths::is_within(rel, p))
-    }
-
-    fn ledger(&self) -> MutexGuard<'_, Ledger> {
-        self.ledger.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn dir(&self) -> &Path {
@@ -170,10 +152,10 @@ impl Backup {
         if !self.keeps(rel) {
             return Ok(());
         }
-        let mut led = self.ledger();
-        let Some(dest) = self.place(&mut led, abs, rel)? else {
+        let Some(dest) = self.place(abs, rel)? else {
             return Ok(());
         };
+        self.name_run(rel)?;
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent).map_err(|e| cannot(rel, e))?;
         }
@@ -182,7 +164,6 @@ impl Backup {
         if !(meta.is_file() && (self.link)(abs, &dest).is_ok()) {
             copy_whole(abs, &dest).map_err(|e| cannot(rel, e))?;
         }
-        led.kept(rel);
         Ok(())
     }
 
@@ -217,10 +198,10 @@ impl Backup {
         if !self.keeps(rel) {
             return remove_tree(abs);
         }
-        let mut led = self.ledger();
-        let Some(dest) = self.place(&mut led, abs, rel)? else {
+        let Some(dest) = self.place(abs, rel)? else {
             return remove_tree(abs);
         };
+        self.name_run(rel)?;
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent).map_err(|e| cannot(rel, e))?;
         }
@@ -236,14 +217,13 @@ impl Backup {
             }
             Err(e) => return Err(cannot(rel, e)),
         }
-        led.kept(rel);
         Ok(())
     }
 }
 
 #[cfg(test)]
-#[path = "backup_reused_tests.rs"]
-mod reused_tests;
+#[path = "backup_once_tests.rs"]
+mod once_tests;
 #[cfg(test)]
 #[path = "backup_tests.rs"]
 mod tests;

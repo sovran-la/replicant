@@ -3,8 +3,8 @@
 
 use super::tests::{file, link, none};
 use super::*;
-use crate::native::manifest::Manifest;
 use crate::native::manifest::tests::set_mtime;
+use crate::native::manifest::{EntryKind, Manifest};
 use crate::testutil::write;
 
 #[test]
@@ -39,10 +39,13 @@ fn with_a_backup_what_is_replaced_or_deleted_is_renamed_into_it() {
     );
     assert!(!root.join("d").exists());
 
-    // Replaced again in the same run: the original stays the backup.
-    rx.file(&file("a", 5, 10, 0o644), b"newer").unwrap();
+    // Replaced again in the same run, which no transfer does: the
+    // original stays the backup, and what is there now is left alone
+    // (rev 25: a second keep of one path in one transfer fails).
+    let err = rx.file(&file("a", 5, 10, 0o644), b"newer").unwrap_err();
+    assert!(err.to_string().contains("kept it already"), "{err}");
     assert_eq!(fs::read_to_string(run.join("a")).unwrap(), "old a");
-    assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "newer");
+    assert_eq!(fs::read_to_string(root.join("a")).unwrap(), "new a");
 }
 
 #[test]
@@ -194,4 +197,51 @@ fn a_write_keeps_the_old_file_whole_whether_or_not_it_can_link() {
         assert_eq!(std::fs::read(root.join("a")).unwrap(), b"new");
         assert_eq!(std::fs::read(run.join("a")).unwrap(), b"home's");
     }
+}
+
+/// Review R5-02: a push moves `x` into its run for a kind change, and a
+/// process on home writes `x` again before the push's link arrives. What
+/// it wrote is left alone, and the push fails on that path; the run keeps
+/// what was there before the push.
+#[test]
+fn a_path_put_back_after_a_kind_change_moved_it_is_left_alone() {
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().join("unit");
+    write(&root.join("x"), "H0: home's file");
+    let run = t.path().join("backup/leaf/T/run-1");
+    let rx = Receiver::open(&root, false, None, Some(Backup::new(run.clone()))).unwrap();
+    rx.replace("x", EntryKind::Symlink, &[]).unwrap();
+    assert!(!root.join("x").exists(), "moved aside for the link");
+    write(&root.join("x"), "H1: written on home meanwhile");
+    let err = rx.symlink(&link("x", "elsewhere")).unwrap_err().to_string();
+    assert!(err.contains("could not back up x"), "{err}");
+    assert!(err.contains("left alone"), "{err}");
+    assert_eq!(
+        fs::read_to_string(root.join("x")).unwrap(),
+        "H1: written on home meanwhile"
+    );
+    assert_eq!(
+        fs::read_to_string(run.join("x")).unwrap(),
+        "H0: home's file"
+    );
+    let left: Vec<_> = fs::read_dir(&root)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["x"], "no temporary left behind");
+    // A file put back is left alone the same way.
+    write(&root.join("y"), "Y0");
+    rx.replace("y", EntryKind::File, &[]).unwrap();
+    write(&root.join("y"), "Y1 meanwhile");
+    assert!(rx.file(&file("y", 3, 1, 0o644), b"new").is_err());
+    assert_eq!(fs::read_to_string(root.join("y")).unwrap(), "Y1 meanwhile");
+    // Without anything put back, the kind change goes through.
+    write(&root.join("z"), "Z0");
+    rx.replace("z", EntryKind::Symlink, &[]).unwrap();
+    rx.symlink(&link("z", "elsewhere")).unwrap();
+    assert_eq!(
+        fs::read_link(root.join("z")).unwrap(),
+        Path::new("elsewhere")
+    );
+    assert_eq!(fs::read_to_string(run.join("z")).unwrap(), "Z0");
 }

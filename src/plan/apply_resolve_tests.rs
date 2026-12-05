@@ -175,10 +175,11 @@ fn taking_homes_copy_pulls_it_and_the_leaf_keeps_its_own_in_a_backup_here() {
     settled(&bed, &home);
 }
 
-/// The resume carries on into the run the interrupted pull began: a backup
-/// that is the only copy of what it replaced is never split, or skipped.
+/// The resume keeps what it replaces in a run of its own, never in the one
+/// the interrupted pull began (rev 25): each run that holds a copy is named
+/// in this leaf's journal, and the leaf's work is in one of them.
 #[test]
-fn an_interrupted_resolved_pull_resumes_into_the_same_backup() {
+fn an_interrupted_resolved_pull_resumes_into_a_run_of_its_own() {
     let (bed, home, _, l) = conflicted();
     let inj = Inject::new(&bed, "work/r", How::Fails);
     let r = sync_inject(&bed, &home, &take("work/r", Take::Home), &inj).unwrap();
@@ -202,11 +203,19 @@ fn an_interrupted_resolved_pull_resumes_into_the_same_backup() {
     assert_eq!(r.outcome, Outcome::Done, "{r:#?}");
     let a = r.applied.iter().find(|a| a.rel == "work/r").unwrap();
     assert!(a.resumed);
-    assert_eq!(a.backup.as_ref(), Some(&dir));
-    assert_eq!(
-        read(&dir.join("scratch.txt")),
-        "the leaf's uncommitted work\n"
-    );
+    let own = a.backup.clone().expect("the resume's run");
+    assert_ne!(own, dir, "a run of its own");
+    assert!(own.is_dir());
+    let runs = super::runs_holding(&bed, "work/r");
+    assert!(!runs.is_empty());
+    for run in &runs {
+        assert!(super::journaled(&bed, run), "{run:?}");
+    }
+    let kept: Vec<_> = runs
+        .iter()
+        .filter_map(|r| std::fs::read_to_string(r.join("scratch.txt")).ok())
+        .collect();
+    assert_eq!(kept, ["the leaf's uncommitted work\n"]);
     assert!(!l.join("scratch.txt").exists());
     settled(&bed, &home);
 }

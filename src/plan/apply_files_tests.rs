@@ -169,3 +169,6 @@ mod progress;
 
 #[path = "apply_files_keeps_tests.rs"]
 mod keeps;
+
+#[path = "apply_files_moved_tests.rs"]
+mod moved;

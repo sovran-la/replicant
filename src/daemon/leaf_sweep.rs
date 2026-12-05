@@ -1,13 +1,16 @@
 //! The leaf's backup sweep (rev 22): what a resolved pull replaced here is
 //! kept under `backup/resolved/<when>/<rel>` for [`KEEP_DAYS`], as home keeps
 //! a push's by default, and swept at the start of the next `sync` after
-//! that. A run an open marker still names (an interrupted resolved pull,
-//! which its resume keeps writing into) is never swept.
+//! that. Each attempt keeps its copies in a run of its own, named for when
+//! it was made (rev 25), so a run's name is its age. A run an open marker
+//! still names (an interrupted resolved pull's) is not swept: the marker's
+//! bookkeeping, which nothing depends on to find a copy (the journal names
+//! each run as its first copy is kept).
 
+use crate::Result;
 use crate::daemon::journal::{Journal, Line};
 use crate::marker::{self, Marker};
-use crate::plan::apply::RESOLVED;
-use crate::{Result, timefmt};
+use crate::plan::apply::{RESOLVED, run_made};
 use std::path::Path;
 
 /// How long a resolved pull's backup stays, in days: home's default.
@@ -41,7 +44,7 @@ pub fn sweep(
         if !run.file_type()?.is_dir() {
             continue;
         }
-        let Some(at) = run.file_name().to_str().and_then(timefmt::parse_compact) else {
+        let Some(at) = run.file_name().to_str().and_then(run_made) else {
             continue;
         };
         let path = run.path();

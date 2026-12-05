@@ -5,9 +5,10 @@
 //!   both sides agreed on at the last sync (rev 21): passed as `agreed`.
 //! - A resolved conflict (rev 22) overwrites the target's work because the
 //!   person said so, and keeps a backup of it instead: not held at all. Nor
-//!   is the resume of an interrupted resolved pull, whose marker names the
-//!   backup it keeps writing into; guardrail 6 still holds it to whatever
-//!   the leaf wrote after the interruption.
+//!   is the resume of an interrupted resolved pull, whose marker names a
+//!   backup run, which tells it the pull is a take; it keeps what it
+//!   replaces in a run of its own (rev 25), and guardrail 6 still holds it
+//!   to whatever the leaf wrote after the interruption.
 //! - Everything else (a resume, a removal, a confirmed deletion) is held
 //!   whole.
 

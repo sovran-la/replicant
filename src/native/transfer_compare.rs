@@ -111,6 +111,7 @@ impl Transfer {
             direction: Direction::Pull,
             backup: None,
             keep_only: vec![],
+            named_in: None,
             ..self.clone()
         };
         let _ = Self::supervised(env, &Shared::default(), (0, 0), |watch, s| {

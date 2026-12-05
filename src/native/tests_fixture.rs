@@ -139,6 +139,7 @@ impl Fx {
             ignored: vec![],
             backup: None,
             keep_only: vec![],
+            named_in: None,
         }
     }
 }

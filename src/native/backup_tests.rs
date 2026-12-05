@@ -176,10 +176,13 @@ fn keeping_beside_leaves_the_path_and_links_or_copies_it() {
         };
         assert_eq!(of(&kept, "d/f"), of(&before, "d/f"), "{run}");
         assert_eq!(kept.get("d/l").unwrap().link.as_deref(), Some("f"), "{run}");
-        // Once kept, the first copy stands: the path may have changed since.
+        // Once kept, the first copy stands; the path put back since is
+        // left alone, the keep failing (rev 25).
         fs::remove_file(unit.join("d/f")).unwrap();
         write(&unit.join("d/f"), "changed");
-        b.keep_beside(&unit.join("d/f"), "d/f").unwrap();
+        let err = b.keep_beside(&unit.join("d/f"), "d/f").unwrap_err();
+        assert!(err.to_string().contains("kept it already"), "{run}: {err}");
+        assert_eq!(fs::read(unit.join("d/f")).unwrap(), b"changed", "{run}");
         assert_eq!(
             fs::read(t.path().join(run).join("d/f")).unwrap(),
             b"file",

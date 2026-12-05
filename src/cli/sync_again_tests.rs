@@ -71,3 +71,53 @@ fn a_unit_new_in_the_re_plan_is_shown_before_the_question() {
     assert!(!first.contains("work/s"), "not in the first plan: {first}");
     assert_eq!(read(&bed.leaf_hd.join("work/s/new.txt")), "new\n");
 }
+
+/// Review E3A-01: loose unit `work` plans per file with no file conflict of
+/// its own (`a.txt` changed here, `b.txt` on home), while repo `work/r` is
+/// a conflict the person answers. `change` runs while they answer; the
+/// halves of `work` it changes are shown again before "Apply this plan?".
+fn per_file_halves_changed_while_answering(change: &dyn Fn(&Bed)) -> (Bed, String, String) {
+    let (bed, home) = synced(&[("a.txt", "a1\n"), ("b.txt", "b1\n"), ("c.txt", "c1\n")]);
+    let r_dir = bed.home_hd.join("work/r");
+    testutil::repo(&r_dir);
+    let yes = cli(&bed, &home, &tty(&bed), vec![answer("y")]);
+    assert_eq!(yes.code, 0, "{}{}", yes.out, yes.err);
+    testutil::next_second();
+    testutil::write(&r_dir.join("README"), "r, edited on home\n");
+    testutil::git(&r_dir, &["commit", "-qam", "readme"]);
+    testutil::write(&bed.leaf_hd.join("work/r/README"), "r, edited here\n");
+    testutil::write(&bed.leaf_hd.join("work/a.txt"), "a2 from the leaf\n");
+    testutil::write(&bed.home_hd.join("work/b.txt"), "b2 from home\n");
+    let between = |n: usize| {
+        if n == 1 {
+            change(&bed);
+        }
+    };
+    let (again, first) = answered_with(&bed, &home, &between);
+    assert!(first.contains("Repo conflict: work/r"), "{first}");
+    (bed, again, first)
+}
+
+/// Home deletes `c.txt` while the person answers: the pull half's deletion.
+#[test]
+fn a_per_file_pull_half_whose_deletions_changed_is_shown_again() {
+    let (bed, again, first) = per_file_halves_changed_while_answering(&|bed| {
+        std::fs::remove_file(bed.home_hd.join("work/c.txt")).unwrap();
+    });
+    assert!(!first.contains("c.txt"), "not in the first plan: {first}");
+    assert!(again.contains("← here: 1 changed, 1 deleted"), "{again}");
+    assert!(again.contains("- c.txt"), "shown again: {again}");
+    assert!(!bed.leaf_hd.join("work/c.txt").exists());
+}
+
+/// This leaf deletes `c.txt` while the person answers: the push half's.
+#[test]
+fn a_per_file_push_half_whose_deletions_changed_is_shown_again() {
+    let (bed, again, first) = per_file_halves_changed_while_answering(&|bed| {
+        std::fs::remove_file(bed.leaf_hd.join("work/c.txt")).unwrap();
+    });
+    assert!(!first.contains("c.txt"), "not in the first plan: {first}");
+    assert!(again.contains("→ home: 1 changed, 1 deleted"), "{again}");
+    assert!(again.contains("- c.txt"), "shown again: {again}");
+    assert!(!bed.home_hd.join("work/c.txt").exists());
+}

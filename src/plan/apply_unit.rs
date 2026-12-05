@@ -117,15 +117,14 @@ fn transfer(
     let mut backup = None;
     match direction {
         Direction::Pull => {
-            // A resumed pull keeps the marker it is resuming, and with it
-            // the backup run a resolved pull began. An open marker that
-            // names no run (an interrupted per-file sync's, taken whole)
-            // names the one this pull begins: a resume keeps writing into
-            // it, and the sweep spares it (review EXB-01).
+            // A resumed pull keeps the marker it is resuming. A resolved
+            // pull, or the resume of one, keeps what it replaces in a run
+            // of this attempt's own, named in the journal before its first
+            // copy (rev 25); the marker names the run the take began.
             let open = markers.get::<Marker>(&u.rel)?;
             backup = leaf_backup(ctx, u, open.as_ref())?;
-            let mine = match open {
-                None => Some(Marker {
+            if open.is_none() {
+                markers.put(&Marker {
                     version: RECORD_VERSION,
                     rel: u.rel.clone(),
                     direction: Direction::Pull,
@@ -135,15 +134,7 @@ fn transfer(
                     push: None,
                     backup: backup.clone(),
                     per_file: false,
-                }),
-                Some(m) if m.backup.is_none() && backup.is_some() => Some(Marker {
-                    backup: backup.clone(),
-                    ..m
-                }),
-                Some(_) => None,
-            };
-            if let Some(m) = mine {
-                markers.put(&m)?;
+                })?;
             }
         }
         Direction::Push => {
@@ -168,6 +159,7 @@ fn transfer(
         Some(dir) => {
             kept = crate::plan::xfer::Xfer {
                 backup: Some(dir.clone()),
+                named_in: Some(ctx.journal()),
                 ..xfer.clone()
             };
             &kept
@@ -286,7 +278,7 @@ fn transfer(
 
 #[path = "apply_backup.rs"]
 mod backup;
-pub use backup::RESOLVED;
+pub use backup::{RESOLVED, run_made};
 use backup::{leaf_backup, new_backup};
 
 #[path = "apply_after.rs"]

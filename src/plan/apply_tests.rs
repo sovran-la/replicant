@@ -193,6 +193,29 @@ pub(crate) fn itemized(r: &SyncReport) -> BTreeSet<String> {
     out
 }
 
+/// Whether this leaf's journal names backup run `dir` (rev 25).
+pub(crate) fn journaled(bed: &Bed, dir: &Path) -> bool {
+    let line = crate::native::backup::named_line(dir);
+    crate::daemon::journal::Journal::at(bed.leaf_dirs.journal())
+        .read(&Default::default())
+        .unwrap()
+        .iter()
+        .any(|l| l.event == "backup" && l.detail == line)
+}
+
+/// Every resolved-pull run of unit `rel` on this leaf that holds anything,
+/// oldest first.
+pub(crate) fn runs_holding(bed: &Bed, rel: &str) -> Vec<std::path::PathBuf> {
+    let root = bed.leaf_dirs.backup().join(crate::plan::apply::RESOLVED);
+    let mut runs: Vec<std::path::PathBuf> = match std::fs::read_dir(&root) {
+        Ok(d) => d.map(|e| e.unwrap().path().join(rel)).collect(),
+        Err(_) => vec![],
+    };
+    runs.sort();
+    runs.retain(|d| std::fs::read_dir(d).is_ok_and(|mut e| e.next().is_some()));
+    runs
+}
+
 fn markers(state: &Path) -> Vec<Marker> {
     crate::marker::store(state).all().unwrap()
 }

@@ -48,8 +48,10 @@ pub struct Marker {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub push: Option<String>,
     /// A resolved pull's backup run directory on this leaf (rev 22): a
-    /// resume keeps what it replaces in the same place. Absent on any
-    /// other transfer.
+    /// resume of a whole take knows by it that it keeps what it replaces,
+    /// in a run of its own (rev 25), and the sweep spares it while the
+    /// marker is open; nothing depends on it to find a copy (the journal
+    /// names every run). Absent on any other transfer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup: Option<std::path::PathBuf>,
     /// A loose unit synced per file (rev 25), both ways: written on this

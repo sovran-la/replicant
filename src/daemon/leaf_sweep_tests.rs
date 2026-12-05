@@ -3,6 +3,7 @@ use crate::marker::Direction;
 use crate::record::RECORD_VERSION;
 use crate::state::UnitState;
 use crate::testutil;
+use crate::timefmt;
 
 const DAY: u64 = 86_400;
 const NOW: u64 = 1_800_000_000;
@@ -81,8 +82,29 @@ fn runs_older_than_the_keep_go_and_newer_ones_stay() {
     );
 }
 
-/// An interrupted resolved pull resumes into the same run: its backup is
-/// the only copy of what it already replaced.
+/// A second run made in one second (`<when>-<n>`, rev 25) is aged by the
+/// same name, and goes or stays as its first does.
+#[test]
+fn a_second_run_of_one_second_is_aged_by_its_name() {
+    let b = bed();
+    let old = b.run((KEEP_DAYS + 1) * DAY, "work");
+    let old_2 = b.backup.join(RESOLVED).join(format!(
+        "{}-2",
+        timefmt::compact(NOW - (KEEP_DAYS + 1) * DAY)
+    ));
+    testutil::write(&old_2.join("work/kept.txt"), "the second attempt's\n");
+    let new_2 = b
+        .backup
+        .join(RESOLVED)
+        .join(format!("{}-2", timefmt::compact(NOW - DAY)));
+    testutil::write(&new_2.join("work/kept.txt"), "a day old\n");
+    assert_eq!(b.sweep(), 2);
+    assert!(!old.exists() && !old_2.exists());
+    assert!(new_2.join("work/kept.txt").exists());
+}
+
+/// A run an open marker names is not swept while the marker is open: its
+/// bookkeeping (rev 25: what finds a copy is the journal).
 #[test]
 fn a_run_an_open_marker_names_is_never_swept() {
     let b = bed();
@@ -113,7 +135,10 @@ fn what_is_not_a_run_is_left_alone() {
         &root.join("not-a-time/x"),
         "a directory not named for one\n",
     );
+    let odd = format!("{}-1", timefmt::compact(NOW - 365 * DAY));
+    testutil::write(&root.join(&odd).join("x"), "no run is ever -1\n");
     assert_eq!(b.sweep(), 0);
     assert!(root.join("README").exists());
     assert!(root.join("not-a-time/x").exists());
+    assert!(root.join(&odd).join("x").exists());
 }

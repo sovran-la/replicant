@@ -146,8 +146,8 @@ fn a_stopped_pull_only_unit_leaves_no_marker_on_home() {
         .clone()
         .expect("the marker names the backup run");
     // The answer was not carried out: asked again, and the resume keeps
-    // what it replaces in the run the marker names, not in a new run of
-    // its own second (review R1B-05, M16).
+    // what it replaces in a run of its own (rev 25), the first run never
+    // having held anything, nor been named (review R1B-05, M16).
     testutil::next_second();
     let p = plan_of(&bed, &home, true);
     assert_eq!(
@@ -162,8 +162,11 @@ fn a_stopped_pull_only_unit_leaves_no_marker_on_home() {
     );
     let r = sync_with(&bed, &home, &take).unwrap();
     assert_eq!(r.outcome, Outcome::Done, "{r:#?}");
-    assert_eq!(r.applied[0].backup.as_ref(), Some(&dir));
-    assert_eq!(read(&dir.join("both.txt")), "the leaf's, longer\n");
+    let own = r.applied[0].backup.clone().expect("the resume's run");
+    assert_ne!(own, dir);
+    assert_eq!(read(&own.join("both.txt")), "the leaf's, longer\n");
+    assert_eq!(runs_holding(&bed, "work"), std::slice::from_ref(&own));
+    assert!(journaled(&bed, &own) && !journaled(&bed, &dir));
     assert!(leaf_markers(&bed).is_empty());
     settled(&bed, &home);
 }

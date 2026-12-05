@@ -212,9 +212,9 @@ pub(super) fn run(
         }
         // Guardrail 6: a resumed unit's pull half replaces or deletes what
         // the leaf may have written since it was interrupted; the files the
-        // person took home's copy of are kept in a backup instead, beside
-        // any copy the run kept earlier; one the backup cannot keep stops
-        // the unit before it is replaced (review E2B-01).
+        // person took home's copy of are kept in a backup instead, this
+        // attempt's own run (rev 25); one the backup cannot keep stops the
+        // unit before it is replaced (review E2B-01).
         if let Some(m) = leaf_markers.iter().find(|m| m.rel == p.rel && m.per_file) {
             let taken = d.taken_home();
             let late: Vec<String> = changed_since(p, false, &d.pull.itemized, m.started_at)

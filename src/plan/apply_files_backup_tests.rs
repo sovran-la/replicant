@@ -1,6 +1,7 @@
 //! What a per-file unit's pull half keeps in the leaf's backup: the files
 //! the person took home's copy of, and nothing else, also on a resume whose
-//! marker names a backup run (review R1B-04).
+//! marker names a backup run (review R1B-04); and how a run that holds a
+//! copy is found, whatever the attempts after it do (rev 25).
 
 use super::resume::inner;
 use super::*;
@@ -61,5 +62,54 @@ fn a_resume_that_takes_nothing_keeps_nothing() {
     assert_eq!(read(&home_file(&bed, "both.txt")), "the leaf's, longer\n");
     assert_eq!(find(&dir, "pulled.txt"), None, "not taken: not kept");
     assert!(leaf_markers(&bed).is_empty());
+    settled(&bed, &home);
+}
+
+/// Take home's `both.txt` with home's `Agree` failing, `answer` given: the
+/// attempt is interrupted after both halves ran.
+fn cut_at_agree(bed: &Bed, home: &Home, answer: &SyncOpts) -> SyncReport {
+    use crate::daemon::wire::HomeRequest;
+    let link = Faulty::new(inner(bed, home), Fault::None).on_call(Box::new(|r, _| match r {
+        HomeRequest::Agree { rel, .. } if rel == "work" => {
+            Err(crate::Error::Remote("injected: home went away".into()))
+        }
+        _ => Ok(()),
+    }));
+    let r = sync_over(bed, &link, answer);
+    assert!(matches!(r.outcome, Outcome::Interrupted { .. }), "{r:#?}");
+    r
+}
+
+/// Rev 25 (reviews E3B-01, E3B-02): an attempt that kept the leaf's copy
+/// and then failed has its run named in the journal already; a resume that
+/// takes nothing and is cut again leaves the marker naming that run (the
+/// sweep spares it meanwhile); and once a later resume finishes, reporting
+/// no run of its own, the journal still names the run holding the copy.
+#[test]
+fn a_run_an_attempt_kept_a_copy_in_is_named_whatever_follows() {
+    use crate::daemon::journal::Journal;
+    let (bed, home) = changed();
+    let r = cut_at_agree(&bed, &home, &taking(&[("both.txt", Take::Home)]));
+    assert!(r.applied.is_empty(), "no report: {r:#?}");
+    let dir = leaf_markers(&bed)[0].backup.clone().expect("named");
+    assert_eq!(read(&dir.join("both.txt")), "the leaf's, longer\n");
+    assert!(journaled(&bed, &dir), "named although the attempt failed");
+    // Nothing to answer now: what moved reads the same.
+    cut_at_agree(&bed, &home, &SyncOpts::default());
+    let m = leaf_markers(&bed);
+    assert_eq!(m.len(), 1, "{m:#?}");
+    assert_eq!(m[0].backup.as_ref(), Some(&dir), "still named (E3B-02)");
+    let late = crate::now_secs() + 365 * 86_400;
+    let j = Journal::at(bed.leaf_dirs.journal());
+    let state = bed.leaf_dirs.state();
+    let gone = crate::daemon::leaf::sweep::sweep(&bed.leaf_dirs.backup(), &state, &j, "l", late);
+    assert_eq!(gone.unwrap(), 0, "an open marker's run is spared");
+    let r = sync_with(&bed, &home, &SyncOpts::default()).unwrap();
+    assert_eq!(r.outcome, Outcome::Done, "{r:#?}");
+    assert_eq!(r.applied[0].backup, None, "this attempt kept nothing");
+    assert!(leaf_markers(&bed).is_empty());
+    assert_eq!(runs_holding(&bed, "work"), std::slice::from_ref(&dir));
+    assert!(journaled(&bed, &dir), "found by its line (E3B-01)");
+    assert_eq!(read(&dir.join("both.txt")), "the leaf's, longer\n");
     settled(&bed, &home);
 }

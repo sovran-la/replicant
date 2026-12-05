@@ -32,8 +32,8 @@ pub(super) struct Halves<'a> {
     /// Home's push, when the unit was fenced there.
     pub push: Option<String>,
     pub fenced: bool,
-    /// The leaf backup run the pull half kept the taken files in: the one
-    /// the marker names, when the person took home's copy of any.
+    /// The leaf backup run the pull half kept the taken files in: this
+    /// attempt's own, when the person took home's copy of any (rev 25).
     pub backup: Option<PathBuf>,
 }
 

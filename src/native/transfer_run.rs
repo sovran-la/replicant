@@ -153,10 +153,22 @@ impl Transfer {
             return Err(Error::Transfer("stopped".into()));
         }
         let c = &d.changes;
-        // The leaf's resolved run, which a resume writes into again: what an
-        // earlier sync kept there stays (review E2B-01).
-        let backup =
-            (self.backup.clone()).map(|d| Backup::new(d).reused().only(self.keep_only.clone()));
+        // The leaf's resolved run, this attempt's own, named in the journal
+        // before its first copy (rev 25).
+        let backup = match (&self.backup, &self.named_in) {
+            (None, _) => None,
+            (Some(d), Some(j)) => Some(
+                Backup::new(d.clone())
+                    .only(self.keep_only.clone())
+                    .named_in(j.clone(), env.me, &self.rel),
+            ),
+            (Some(d), None) => {
+                return Err(Error::Transfer(format!(
+                    "a backup run, {}, with no journal to name it in",
+                    d.display()
+                )));
+            }
+        };
         let rx = Receiver::open(&self.leaf_path, self.is_file, None, backup)?.expecting(&d.target);
         for e in &c.open {
             rx.mkdir(e)?;

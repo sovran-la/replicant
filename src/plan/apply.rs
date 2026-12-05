@@ -28,7 +28,7 @@ mod unit;
 pub(super) use gate::accepts_rollback;
 use gate::gate;
 pub use gate::{confirmable, confirms, names};
-pub use unit::RESOLVED;
+pub use unit::{RESOLVED, run_made};
 
 /// What `sync` was told.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

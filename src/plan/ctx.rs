@@ -36,4 +36,11 @@ impl LeafCtx<'_> {
     pub fn backup_dir(&self) -> PathBuf {
         self.state_dir.with_file_name("backup")
     }
+
+    /// This leaf's journal, beside its state directory as
+    /// [`crate::config::Dirs::journal`] is: where a resolved pull's backup
+    /// run is named before its first copy is kept (rev 25).
+    pub fn journal(&self) -> PathBuf {
+        self.state_dir.with_file_name("journal.log")
+    }
 }

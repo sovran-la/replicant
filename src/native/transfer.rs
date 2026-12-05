@@ -55,6 +55,9 @@ pub struct Transfer {
     /// person took home's copy of in a unit decided per file (rev 25).
     /// Empty: everything the pull replaces or deletes is kept.
     pub keep_only: Vec<String>,
+    /// With a `backup`, the leaf's journal, where the run is named before
+    /// its first copy is kept (rev 25). A backup without it is refused.
+    pub named_in: Option<PathBuf>,
 }
 
 /// Live counts of a unit's sends.

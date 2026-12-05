@@ -80,6 +80,7 @@ impl Scope<'_> {
             ignored,
             backup: None,
             keep_only: vec![],
+            named_in: None,
         })
     }
 }

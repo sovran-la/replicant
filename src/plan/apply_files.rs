@@ -10,8 +10,9 @@
 //! 3. the push half, home keeping what it replaces in the push's backup;
 //! 4. the pull half, not begun once the abort is raised (review R1B-06),
 //!    held to the target the plan saw; only the files the person took
-//!    home's copy of are kept, in `backup/resolved/<when>/<unit>/` (review
-//!    R1B-04);
+//!    home's copy of are kept, in this attempt's own run,
+//!    `backup/resolved/<when>/<unit>/`, named in this leaf's journal before
+//!    its first copy (review R1B-04, rev 25);
 //! 5. both sides hashed again, then both manifests read again: every path a
 //!    half wrote must be what it sent, or the unit stops interrupted as an
 //!    unfinished transfer does, both markers kept;
@@ -106,10 +107,11 @@ pub(super) fn apply(
     let markers = marker::store(ctx.state_dir);
     let open: Option<Marker> = markers.get(&u.rel)?;
     let taken = d.taken_home();
-    let backup = match open.as_ref().and_then(|m| m.backup.clone()) {
-        Some(dir) => Some(dir),
-        None if !taken.is_empty() => Some(super::new_backup(ctx, u)?),
-        None => None,
+    // A take keeps the leaf's copies in a run of this attempt's own (rev
+    // 25); the marker names it, else keeps naming an earlier attempt's.
+    let run = match taken.is_empty() {
+        true => None,
+        false => Some(super::new_backup(ctx, u)?),
     };
     let mine = Marker {
         version: PER_FILE_VERSION,
@@ -119,7 +121,9 @@ pub(super) fn apply(
         source_state: u.home.clone(),
         started_at: open.as_ref().map_or_else(crate::now_secs, |m| m.started_at),
         push: None,
-        backup: backup.clone(),
+        backup: run
+            .clone()
+            .or_else(|| open.as_ref().and_then(|m| m.backup.clone())),
         per_file: true,
     };
     if open.as_ref() != Some(&mine) {
@@ -172,11 +176,11 @@ pub(super) fn apply(
         return Ok(interrupted(ops, u, &why, Some(&push_changes), None));
     }
     // What a pull replaces is kept only for the files the person took
-    // home's copy of; the marker keeps naming its run for a later answer
-    // (review R1B-04).
+    // home's copy of (review R1B-04).
     let pull_x = Xfer {
-        backup: backup.clone().filter(|_| !taken.is_empty()),
+        backup: run.clone(),
         keep_only: taken,
+        named_in: Some(ctx.journal()),
         ..f.pull.xfer.clone()
     };
     let pull_counts = counting(ops, push_n, all);
@@ -198,8 +202,9 @@ pub(super) fn apply(
         pulled: &pulled,
         push,
         fenced,
-        // Reported only when this pull kept something there (review E2B-05).
-        backup: pull_x.backup.clone(),
+        // This attempt's run, if it took anything (review E2B-05); an
+        // earlier attempt's is in the journal already (review E3B-01).
+        backup: run,
     };
     match finish(ops, watch, p, u, f, resumed, started, halves) {
         Ok(Done::Ran(a)) => {
