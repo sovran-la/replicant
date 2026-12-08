@@ -25,6 +25,9 @@ mod run;
 #[path = "transfer_watch.rs"]
 mod watch;
 pub use compare::COMPARE_BYTES;
+#[path = "transfer_index.rs"]
+mod index;
+pub use index::Settle;
 
 /// One unit's transfer.
 #[derive(Debug, Clone)]
@@ -58,6 +61,10 @@ pub struct Transfer {
     /// With a `backup`, the leaf's journal, where the run is named before
     /// its first copy is kept (rev 25). A backup without it is refused.
     pub named_in: Option<PathBuf>,
+    /// A repo's pull: home's state, so index files that differ only as
+    /// git's per-machine cache go nowhere ([`index`], rev 26). `None`:
+    /// every byte counts.
+    pub settle: Option<Settle>,
 }
 
 /// Live counts of a unit's sends.
@@ -180,7 +187,7 @@ impl Transfer {
     /// What the transfer would do now. Writes nothing.
     pub fn dry_run(&self, env: &Env<'_>) -> Result<Diffed> {
         let (source, target) = self.manifests(env)?;
-        let changes = diff(&source, &target);
+        let changes = self.settle_index(diff(&source, &target), &target);
         let mut itemized = itemize(&changes, &target);
         itemized.notes = skipped_notes(&source, &target);
         Ok(Diffed {
@@ -231,7 +238,7 @@ impl Transfer {
     /// sides as it read them.
     fn verify(&self, env: &Env<'_>) -> Result<(Manifest, Manifest)> {
         let (source, target) = self.manifests(env)?;
-        let left = diff(&source, &target);
+        let left = self.settle_index(diff(&source, &target), &target);
         if left.only_kept_dirs() {
             return Ok((source, target));
         }

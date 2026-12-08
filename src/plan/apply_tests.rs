@@ -35,6 +35,8 @@ mod plan_compare_tests;
 pub(crate) mod progress_tests;
 #[path = "apply_resolve_tests.rs"]
 mod resolve_tests;
+#[path = "apply_resume_index_tests.rs"]
+mod resume_index_tests;
 #[path = "apply_resume_tests.rs"]
 mod resume_tests;
 

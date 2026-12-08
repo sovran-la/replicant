@@ -21,6 +21,7 @@ rev 22 2026-11-14 (repo conflicts are answered at the terminal: during an intera
 rev 23 2026-11-24 (installers: `scripts/install-linux.sh` builds, installs and runs the daemon as a systemd user service; `scripts/install-macos.sh` installs unsigned when the keychain has no signing identity and writes the launchd job on a Mac that has none. Both leave an existing unit or plist as it is. Tested by `scripts/tests/run.sh` against stand-ins. Release 0.4.13).
 rev 24 2026-11-26 (home waits for its `listen` addresses at boot: a bind that fails because no interface holds the address yet (`EADDRNOTAVAIL`) is retried every 250 ms, one wait for the whole list, up to `[daemon] listen_wait_secs` (default 120; 0 is no wait), then fails naming what never appeared. Every address must still bind; every other error fails at once, as before. Release 0.4.14).
 rev 25 2026-12-03 (a loose unit both sides changed is decided per file, not as one conflict ("Loose units per file"). Its baseline keeps both sides' manifests in a sidecar keyed to it, with the files a skip left unresolved, which `status` shows in red. Each path is decided against its own side's entry: changed on one side goes over, changed alike is nothing, modified against deleted keeps the modified copy, and only added or changed differently on both is a file conflict (two regular files of one size and mode are first compared by their bytes, over the pull home already serves, and the same bytes are no conflict: owner decision 2026-12-03, the one place content is read), asked one file at a time at a terminal (take home's copy, take this one's, or skip) and blocking with `--yes` or without one. One unit can now push and pull in one sync: the push half first, under home's marker and push backup when it has anything to push, then the pull half, under a leaf marker that says per file (record version 2, which 0.4.14 refuses rather than resume whole); an interrupted one is decided per file again, where what already moved reads as changed alike. A side's new hash is recorded only if every entry recorded for it is what was read after the transfer; otherwise both are `unresolved` and the next sync decides per file again. A baseline without manifests decides whole once. The leaf's backups of what a take of home's copy replaces follow two rules (owner decision 2026-12-04), which replace rev 22's "a resume keeps writing into the marker's run": every attempt that keeps a copy keeps it in a fresh run named for when that run was created, never in an earlier one, so a run's name is its age and each copy is kept 14 days from when it was kept (reviews E2B-01, R5-01); and a run is named in this leaf's journal the moment its first copy is kept, whatever the attempt then does, so no marker or report is needed to find it (reviews EXB-01, E3B-01). A backup that cannot keep a copy, a second keep of one path in one transfer among them, stops the unit before the path is replaced; on home, a path a push moved into its backup that reappears before the push writes it is left alone and fails the push (review R5-02). The design review's twelve findings, the code review's and the exit review's are in the text. Nothing home acts on changes: wire and data versions stay, so a 0.4.15 leaf syncs with a 0.4.14 home and the other way round, a 0.4.14 home only missing a per-file unit's report and refusing the dry run's comparison, so a file is asked about there that a 0.4.15 home settles (home now serves a pull, which only reads, under a dry run's queue entry too); the CLI and its daemon speak local wire 8. Release 0.4.15).
+rev 26 2026-12-08 (a repo's pull settles index files that differ only as git's per-machine cache: when `.git/index` (or a linked worktree's) is all a pull would send and the leaf's own state hash equals home's, it sends nothing and the leaf keeps its index, in the dry run, the apply's fresh dry run and verification alike, so guardrail 6 no longer holds a resume over it. A staged change leaves the hashes unequal and the index goes as before; a push is still held to every byte. Found 2026-12-07 on blackbook: an editor's git status refreshed a freshly pulled index before verification read it, the pull stopped, and its resume refused on guardrail 6 over that one file. Nothing home acts on changes. Release 0.4.17).
 Captures the design discussion; nothing here is final. Rev 4 added the daemon control plane, FIFO queue + leases,
 quarantine/rollback, journal, dogfood via --as. v0.1's working record is `docs/v0.1-notes.md`,
 `docs/v0.1-review.md` and `docs/v0.1-fixes.md`; where they disagree, the review and fixes win.*
@@ -1034,7 +1035,8 @@ Before any destructive apply, in order:
    after the marker's start → refuse, naming each path, until
    `--confirm-delete <unit>`. Covers a repo's working tree and `.git`,
    which guardrail 1 cannot see once the work is committed, and a resumed
-   per-file unit's pull half, path by path (rev 25).
+   per-file unit's pull half, path by path (rev 25). An index that differs only as cache is no
+   change in the dry run (rev 26), so it is never named here.
 
 `--dry-run` runs them all and prints each unit's itemized diff.
 
@@ -1347,6 +1349,28 @@ run a one-time `git update-index --refresh` on its own repos** (decided
 changes only the cache, never staged state. Leaves get no such pass;
 replicant does not write a leaf's `.git`.
 
+**An index that differs only as cache does not move on a pull** (rev 26).
+Any git that is not replicant's (an editor's file watcher, a shell prompt, a
+person) rewrites a stale index, and a pull leaves every entry stale, so the
+leaf's index stops matching home's byte for byte within seconds, with nothing
+staged. What it means is already in the state hash: each porcelain v2 entry
+names the index's blob for a path that differs from HEAD, and a path it does
+not list has an index entry equal to HEAD, which the hashed refs cover. So
+when index files (`.git/index`, `.git/worktrees/<name>/index`) are all a
+repo's pull would send, and they are already on the leaf, the leaf hashes its
+repo the way discovery does; equal to home's state, they are cache and go
+nowhere, and the leaf keeps its own, whose stat data is right for it. The
+dry run, the apply's fresh dry run and verification all ask this, so neither
+an index refreshed before the plan nor one refreshed between the transfer
+and its verification stops the unit, and guardrail 6, which reads the dry
+run, does not hold a resume over it. Anything else (a staged change, a hash
+that fails, a pull with more to send) leaves the index a change like any
+other. A push is held to every byte: home may have no git to hash with, and
+something rewriting home's index is something writing the store.
+`sharedindex.*` (split index) is compared by its bytes. A difference only in
+`assume-unchanged` or `skip-worktree` flags reads as cache: porcelain does
+not show them, and they are per-machine preferences.
+
 **Worktrees are not synced** (decided 2026-10-31). They are short-lived and
 only matter to the agent using them. Replicant detects them rather than
 relying on a path convention: a worktree is any directory whose `.git` is a
@@ -1488,6 +1512,8 @@ its five slowest units — so the next regression names itself (decided
 - **What stops a unit without risking work:** the comparison cannot tell an edit
   from a rewrite. Any `git` that rewrites a listed `.git/index` between the plan
   and the unit's turn stops that unit, as an editor's save of a listed path does.
+  Since rev 26 that is a push's index, or a pull's that has more to send: a pull's
+  index that differs only as cache is not listed at all.
   Nothing is written and the next `sync` goes, by a test. A real edit there comes
   back as a conflict, also by a test. Chosen over guessing which it was.
 - **A read-only directory on the target** is opened for the transfer and has its

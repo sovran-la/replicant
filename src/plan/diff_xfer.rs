@@ -58,6 +58,18 @@ impl Scope<'_> {
             || h.is_some_and(|u| u.is_file)
             || (remove && p.leaf_path.is_file());
         let source_absent = remove || source.is_none_or(|u| u.state.is_empty());
+        // A repo's pull settles index files that differ only as cache
+        // against home's state, hashed on the leaf with the excludes
+        // discovery used (rev 26).
+        let settle = match (direction, p.kind, h, spec) {
+            (Direction::Pull, units::UnitKind::Repo, Some(h), Some(s)) if !source_absent => {
+                Some(crate::native::transfer::Settle {
+                    home: h.state.clone(),
+                    excludes: units::excludes(s, &p.rel, p.kind, self.union, &[])?,
+                })
+            }
+            _ => None,
+        };
         let within = |v: &[String]| -> Vec<String> {
             v.iter()
                 .filter(|r| paths::is_within(r, &p.rel))
@@ -81,6 +93,7 @@ impl Scope<'_> {
             backup: None,
             keep_only: vec![],
             named_in: None,
+            settle,
         })
     }
 }
